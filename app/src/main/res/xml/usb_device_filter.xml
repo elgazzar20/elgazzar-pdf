@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- USB Mass Storage Class (class 8) & SCSI Bulk-Only Transport (subclass 6, protocol 80) for HY300A / Android TV -->
+    <usb-device class="8" />
+    <usb-device class="8" subclass="6" protocol="80" />
+</resources>

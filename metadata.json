@@ -1,0 +1,6 @@
+{
+  "name": "Elgazzar PDF",
+  "description": "Elgazzar PDF — عارض PDF فائق الخفة ومركز تحكم احترافي للبروجكتور الذكي HY300A وهواتف أندرويد مع تصحيح الزوايا 4-Corner Keystone وبث مباشر واستكشاف تلقائي لملفات الجهاز وفلاشة USB.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

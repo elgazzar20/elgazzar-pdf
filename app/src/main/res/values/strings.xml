@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Elgazzar PDF</string>
+    <string name="app_bar_title">Elgazzar PDF</string>
+    <string name="mode_projector">وضع البروجكتور</string>
+    <string name="mode_phone">وضع الهاتف</string>
+    <string name="search_content_desc">بحث في ملفات PDF</string>
+    <string name="settings_content_desc">إعدادات البروجكتور والتطبيق</string>
+    <string name="brand_logo_desc">شعار Elgazzar PDF</string>
+    <string name="usb_connected_banner">تم توصيل الفلاشة — عرض الملفات</string>
+    <string name="cast_service_channel_name">Elgazzar PDF — بث الشاشة المباشر</string>
+    <string name="cast_service_notification_title">Elgazzar PDF — بث الشاشة نشط</string>
+    <string name="cast_service_notification_text">يتم بث الشاشة مباشرة إلى البروجكتور</string>
+    <string name="cast_stop_action">إيقاف البث</string>
+</resources>

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- White crisp document card with folded corner (safe zone 21..87) -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M29,27 C29,24.8 30.8,23 33,23 L52,23 L62,33 L62,67 C62,69.2 60.2,71 58,71 L33,71 C30.8,71 29,69.2 29,67 Z" />
+    <!-- Folded corner accent -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M52,23 L62,33 L54,33 C52.9,33 52,32.1 52,31 Z" />
+    <!-- Document lines inside PDF page -->
+    <path
+        android:fillColor="#1D4ED8"
+        android:pathData="M35,41 L55,41 L55,45 L35,45 Z" />
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M35,49 L52,49 L52,52.5 L35,52.5 Z" />
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M35,57 L47,57 L47,62 L35,62 Z" />
+    <!-- Presentation play/projector beam badge on right -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M65,45 L82,55.5 L65,66 Z" />
+    <!-- Subtle projector lens glow bar at bottom -->
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M32,77 C32,75.3 33.3,74 35,74 L73,74 C74.7,74 76,75.3 76,77 C76,78.7 74.7,80 73,80 L35,80 C33.3,80 32,78.7 32,77 Z" />
+    <!-- Three signal bars top-right -->
+    <path
+        android:fillColor="#FEE2E2"
+        android:pathData="M67,35 L70,35 L70,40 L67,40 Z M72,31 L75,31 L75,40 L72,40 Z M77,27 L80,27 L80,40 L77,40 Z" />
+</vector>
