@@ -164,42 +164,53 @@ class WirelessDirectChannels(private val context: Context) {
             _wifiDirect.value = WifiDirectState(isSupported = false, statusArabic = "Wi-Fi Direct غير مدعوم على هذا الجهاز")
             return
         }
-        val ch = p2pChannel ?: mgr.initialize(context, Looper.getMainLooper(), null).also { p2pChannel = it }
-        mgr.createGroup(ch, object : WifiP2pManager.ActionListener {
-            override fun onSuccess() {
-                mgr.requestConnectionInfo(ch) { info: WifiP2pInfo? ->
-                    if (info != null && info.groupFormed) {
-                        _wifiDirect.value = _wifiDirect.value.copy(
-                            isGroupFormed = true,
-                            isGroupOwner = info.isGroupOwner,
-                            groupOwnerIp = info.groupOwnerAddress?.hostAddress,
-                            statusArabic = "تم إنشاء مجموعة Wi-Fi Direct (${info.groupOwnerAddress?.hostAddress ?: "192.168.49.1"})"
-                        )
-                    }
-                }
-            }
-
-            override fun onFailure(reason: Int) {
-                // Fall back to peer discovery if a group already exists or busy
-                mgr.discoverPeers(ch, object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() {
-                        mgr.requestPeers(ch) { list ->
-                            val names = list?.deviceList?.map { "${it.deviceName} (${it.deviceAddress})" }.orEmpty()
-                            _wifiDirect.value = _wifiDirect.value.copy(
-                                peers = names,
-                                statusArabic = "جاري البحث عبر Wi-Fi Direct (${names.size} جهاز)"
-                            )
+        runCatching {
+            val ch = p2pChannel ?: mgr.initialize(context, Looper.getMainLooper(), null).also { p2pChannel = it }
+            mgr.createGroup(ch, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    runCatching {
+                        mgr.requestConnectionInfo(ch) { info: WifiP2pInfo? ->
+                            if (info != null && info.groupFormed) {
+                                _wifiDirect.value = _wifiDirect.value.copy(
+                                    isGroupFormed = true,
+                                    isGroupOwner = info.isGroupOwner,
+                                    groupOwnerIp = info.groupOwnerAddress?.hostAddress,
+                                    statusArabic = "تم إنشاء مجموعة Wi-Fi Direct (${info.groupOwnerAddress?.hostAddress ?: "192.168.49.1"})"
+                                )
+                            }
                         }
                     }
+                }
 
-                    override fun onFailure(r: Int) {
-                        _wifiDirect.value = _wifiDirect.value.copy(
-                            statusArabic = "تعذر تشغيل Wi-Fi Direct (تأكد من تفعيل الواي فاي وصلاحية الأجهزة القريبة)"
-                        )
+                override fun onFailure(reason: Int) {
+                    runCatching {
+                        mgr.discoverPeers(ch, object : WifiP2pManager.ActionListener {
+                            override fun onSuccess() {
+                                runCatching {
+                                    mgr.requestPeers(ch) { list ->
+                                        val names = list?.deviceList?.map { "${it.deviceName} (${it.deviceAddress})" }.orEmpty()
+                                        _wifiDirect.value = _wifiDirect.value.copy(
+                                            peers = names,
+                                            statusArabic = "جاري البحث عبر Wi-Fi Direct (${names.size} جهاز)"
+                                        )
+                                    }
+                                }
+                            }
+
+                            override fun onFailure(r: Int) {
+                                _wifiDirect.value = _wifiDirect.value.copy(
+                                    statusArabic = "تعذر تشغيل Wi-Fi Direct (تأكد من تفعيل الواي فاي وصلاحية الأجهزة القريبة)"
+                                )
+                            }
+                        })
                     }
-                })
-            }
-        })
+                }
+            })
+        }.onFailure {
+            _wifiDirect.value = _wifiDirect.value.copy(
+                statusArabic = "تعذر تشغيل Wi-Fi Direct — استخدم هوتسبوت الهاتف أو QR"
+            )
+        }
     }
 
     @SuppressLint("MissingPermission")

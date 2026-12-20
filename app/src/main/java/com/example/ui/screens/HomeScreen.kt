@@ -33,7 +33,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Elgazzar PDF v4.0 — Calm, Minimalist Flagship Home Screen ("الملفات")
+ * Elgazzar PDF v5.0 — Calm, Minimalist Flagship Home Screen ("الملفات")
  * Preserves the ultra-clean 3-zone layout while adding high-value teacher organization tools:
  * - Instant search across filename, display label, tags, and USB source
  * - Subtle Sort toggle (الأحدث / الاسم / الحجم / عدد الصفحات)

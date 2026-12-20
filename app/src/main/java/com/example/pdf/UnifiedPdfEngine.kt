@@ -28,7 +28,7 @@ class UnifiedPdfEngine(
     private var usingPdfium = false
 
     val pageCount: Int
-        get() = fallbackEngine.pageCount
+        get() = maxOf(fallbackEngine.pageCount, pdfiumEngine.cachedPageCount)
 
     suspend fun openPdf(docKey: String, uriString: String, localPath: String?): Result<Int> {
         val fallbackRes = fallbackEngine.openPdf(docKey, uriString, localPath)

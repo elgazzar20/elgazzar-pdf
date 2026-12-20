@@ -24,7 +24,7 @@ import com.example.pdf.PdfUtilitiesEngine
 import com.example.ui.theme.*
 
 /**
- * Offline PDF Page Manager for Elgazzar PDF v4.0:
+ * Offline PDF Page Manager for Elgazzar PDF v5.0:
  * - Delete unwanted pages
  * - Reorder pages Up / Down
  * - Extract any single page as a high-contrast PNG image

@@ -32,7 +32,7 @@ import com.example.ui.theme.*
 import kotlin.math.roundToInt
 
 /**
- * Elgazzar PDF v3.0 — Dedicated 4th Tab: "البروجكتور" (Projector Command Center)
+ * Elgazzar PDF v5.0 — Dedicated 4th Tab: "البروجكتور" (Projector Command Center)
  * 1. Real 4-Corner Keystone Perspective Correction (Manual Overlay + Sliders + Zoom + Overscan + Rotation + Ceiling Flip + 3 Room Presets + Gravity Auto-Keystone + Phone Camera Auto-Keystone)
  * 2. Full Brightness, Contrast & Picture Calibration
  * 3. All-Permissions Center (Storage, System Settings, Notifications, Camera, USB Auto-Access, Screen Capture)

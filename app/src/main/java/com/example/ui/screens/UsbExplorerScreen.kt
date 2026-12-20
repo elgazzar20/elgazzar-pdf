@@ -26,7 +26,7 @@ import com.example.ui.components.formatFileSize
 import com.example.ui.theme.*
 
 /**
- * Zero-Touch Automatic USB Flash Drive Explorer for Elgazzar PDF v3.0.
+ * Zero-Touch Automatic USB Flash Drive Explorer for Elgazzar PDF v5.0.
  * - NO manual "Search for USB" button! Drives are detected, permission-requested, and browsed automatically.
  * - Keeps only a tiny top-corner refresh icon.
  * - For NTFS drives Android kernel can't mount, displays drive name + size + "نظام NTFS" + 1-tap SAF access button.

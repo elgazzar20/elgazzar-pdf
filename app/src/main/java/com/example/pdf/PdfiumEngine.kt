@@ -50,6 +50,10 @@ class PdfiumEngine(
     var isAvailable: Boolean = true
         private set
 
+    @Volatile
+    var cachedPageCount: Int = 0
+        private set
+
     private fun ensureCore(): PdfiumCore? {
         if (!isAvailable) return null
         pdfiumCore?.let { return it }
@@ -78,6 +82,7 @@ class PdfiumEngine(
                 }
                 currentPfd = pfd
                 pdfDocument = doc
+                cachedPageCount = count
                 Result.success(count)
             } catch (t: Throwable) {
                 runCatching { pfd?.close() }
@@ -212,6 +217,7 @@ class PdfiumEngine(
         runCatching { currentPfd?.close() }
         pdfDocument = null
         currentPfd = null
+        cachedPageCount = 0
     }
 
     private fun openPfd(uriString: String, localPath: String?): ParcelFileDescriptor? {

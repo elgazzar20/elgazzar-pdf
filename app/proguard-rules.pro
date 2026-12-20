@@ -26,16 +26,16 @@
 -keep class me.jahnen.libaums.** { *; }
 -keep class com.github.mjdev.libaums.** { *; }
 -keep class com.github.magnusja.libaums.** { *; }
--keep class org.jnode.fs.** { *; }
+-keep class org.jnode.** { *; }
 -dontwarn org.jnode.**
 -dontwarn java.awt.**
 -dontwarn javax.swing.**
 -dontwarn org.apache.log4j.**
 
 # libadb-android + Conscrypt TLS for Android 11+ Wireless Debugging Pairing
--keep class io.github.muntashirakon.adb.** { *; }
+-keep class io.github.muntashirakon.** { *; }
 -keep class org.conscrypt.** { *; }
--dontwarn io.github.muntashirakon.adb.**
+-dontwarn io.github.muntashirakon.**
 -dontwarn org.conscrypt.**
 -dontwarn sun.security.**
 -dontwarn org.bouncycastle.**

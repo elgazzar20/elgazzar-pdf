@@ -49,7 +49,7 @@ import com.example.ui.theme.*
 import com.example.ui.viewer.ImmersiveFullscreenEffect
 
 /**
- * Elgazzar PDF v3.0 — Ultra-Simple 1-Tap "بث ومشاركة" Screen.
+ * Elgazzar PDF v5.0 — Ultra-Simple 1-Tap "بث ومشاركة" Screen.
  * - ZERO Bluetooth mentions, ZERO 50-method overload, ZERO manual IP typing by default!
  * - Phone: 2-option segmented pill (عرض PDF والشرح vs مشاركة الشاشة) + ONE big primary button
  *   ("اتصال وبث تلقائي") with smooth radar discovery + ONE secondary button ("إرسال ملف").

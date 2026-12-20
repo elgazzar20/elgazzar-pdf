@@ -11,8 +11,9 @@ import com.example.data.DeviceProfile
 object DeviceProfileDetector {
 
     private val projectorKeywords = listOf(
-        "hy300", "h713", "allwinner", "magcubic", "projector",
-        "tvbox", "apollo", "dolphin", "sun50iw", "salange", "transpeed"
+        "hy300", "a300", "hy320", "hy350", "h713", "allwinner", "magcubic",
+        "hotack", "lumina", "projector", "tvbox", "apollo", "dolphin",
+        "sun50iw", "salange", "transpeed"
     )
 
     fun detect(context: Context): DeviceProfile {

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
@@ -26,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.cast.H264ReceiverServer
 import com.example.data.DisplayFilter
+import com.example.data.KeystoneState
 import com.example.projector.KeystoneProjectionEngine
 import com.example.ui.AppUiState
 import com.example.ui.components.buildCombinedColorMatrixValues
@@ -58,25 +60,28 @@ fun CastReceiverFullscreenScreen(
             .background(Color.Black)
             .clickable { onExit() }
     ) {
-        if (isH264Active && h264Receiver != null) {
+        if (isH264Active) {
+            val receiver = requireNotNull(h264Receiver)
+            val videoW = state.h264ReceiverStatus.width.coerceAtLeast(1)
+            val videoH = state.h264ReceiverStatus.height.coerceAtLeast(1)
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     TextureView(context).apply {
                         surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                             override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
-                                h264Receiver.attachSurface(Surface(st))
+                                receiver.attachSurface(Surface(st))
                                 if (width > 0 && height > 0) {
-                                    setTransform(KeystoneProjectionEngine.buildWarpMatrix(width.toFloat(), height.toFloat(), state.keystone))
+                                    setTransform(buildAspectFitAndKeystoneMatrix(width.toFloat(), height.toFloat(), videoW, videoH, state.keystone))
                                 }
                             }
                             override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
                                 if (width > 0 && height > 0) {
-                                    setTransform(KeystoneProjectionEngine.buildWarpMatrix(width.toFloat(), height.toFloat(), state.keystone))
+                                    setTransform(buildAspectFitAndKeystoneMatrix(width.toFloat(), height.toFloat(), videoW, videoH, state.keystone))
                                 }
                             }
                             override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
-                                h264Receiver.detachSurface()
+                                receiver.detachSurface()
                                 return true
                             }
                             override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
@@ -85,7 +90,7 @@ fun CastReceiverFullscreenScreen(
                 },
                 update = { tv ->
                     if (tv.width > 0 && tv.height > 0) {
-                        tv.setTransform(KeystoneProjectionEngine.buildWarpMatrix(tv.width.toFloat(), tv.height.toFloat(), state.keystone))
+                        tv.setTransform(buildAspectFitAndKeystoneMatrix(tv.width.toFloat(), tv.height.toFloat(), videoW, videoH, state.keystone))
                     }
                 }
             )
@@ -138,5 +143,26 @@ fun CastReceiverFullscreenScreen(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
+    }
+}
+
+/**
+ * Fits a portrait or landscape incoming phone video stream inside the projector wall without
+ * stretching, then composes the projector's 4-corner keystone correction matrix on top.
+ */
+private fun buildAspectFitAndKeystoneMatrix(
+    viewW: Float,
+    viewH: Float,
+    videoW: Int,
+    videoH: Int,
+    keystone: KeystoneState
+): Matrix {
+    val videoAspect = videoW.toFloat() / videoH.coerceAtLeast(1).toFloat()
+    val viewAspect = viewW / viewH.coerceAtLeast(1f)
+    val scaleX = if (videoAspect < viewAspect) (videoAspect / viewAspect) else 1f
+    val scaleY = if (videoAspect > viewAspect) (viewAspect / videoAspect) else 1f
+    return Matrix().apply {
+        setScale(scaleX, scaleY, viewW / 2f, viewH / 2f)
+        postConcat(KeystoneProjectionEngine.buildWarpMatrix(viewW, viewH, keystone))
     }
 }

@@ -23,40 +23,44 @@ import java.nio.ByteBuffer
 class JNodeFsBridgeCreator : FileSystemCreator {
 
     override fun read(entry: PartitionTableEntry, blockDevice: BlockDeviceDriver): FileSystem? {
-        val byteDev = if (blockDevice is ByteBlockDevice) blockDevice else ByteBlockDevice(blockDevice)
-        val boot = ByteBuffer.allocate(512)
-        byteDev.read(0L, boot)
-        val bootBytes = boot.array()
+        return try {
+            val byteDev = if (blockDevice is ByteBlockDevice) blockDevice else ByteBlockDevice(blockDevice)
+            val boot = ByteBuffer.allocate(512)
+            byteDev.read(0L, boot)
+            val bootBytes = boot.array()
 
-        val jnodeDevice = Device("usb_${entry.logicalBlockAddress}").apply {
-            val api = object : FSBlockDeviceAPI {
-                override fun getSectorSize(): Int = byteDev.blockSize.coerceAtLeast(512)
-                override fun getPartitionTableEntry(): org.jnode.partitions.PartitionTableEntry? = null
-                override fun getLength(): Long = entry.totalNumberOfSectors * byteDev.blockSize.toLong()
-                override fun read(devOffset: Long, dest: ByteBuffer) = byteDev.read(devOffset, dest)
-                override fun write(devOffset: Long, src: ByteBuffer) {
-                    throw IOException("Read-only NTFS/exFAT USB mount")
+            val jnodeDevice = Device("usb_${entry.logicalBlockAddress}").apply {
+                val api = object : FSBlockDeviceAPI {
+                    override fun getSectorSize(): Int = byteDev.blockSize.coerceAtLeast(512)
+                    override fun getPartitionTableEntry(): org.jnode.partitions.PartitionTableEntry? = null
+                    override fun getLength(): Long = entry.totalNumberOfSectors.toLong() * byteDev.blockSize.toLong()
+                    override fun read(devOffset: Long, dest: ByteBuffer) = byteDev.read(devOffset, dest)
+                    override fun write(devOffset: Long, src: ByteBuffer) {
+                        throw IOException("Read-only NTFS/exFAT USB mount")
+                    }
+                    override fun flush() {}
                 }
-                override fun flush() {}
+                registerAPI(BlockDeviceAPI::class.java, api)
+                registerAPI(FSBlockDeviceAPI::class.java, api)
             }
-            registerAPI(BlockDeviceAPI::class.java, api)
-            registerAPI(FSBlockDeviceAPI::class.java, api)
-        }
 
-        val apiRef = jnodeDevice.getAPI(FSBlockDeviceAPI::class.java)
-        val ntfsType = NTFSFileSystemType()
-        if (ntfsType.supports(null, bootBytes, apiRef)) {
-            val jfs = ntfsType.create(jnodeDevice, true)
-            return JNodeUsbFileSystemAdapter(jfs, isNtfs = true)
-        }
+            val apiRef = jnodeDevice.getAPI(FSBlockDeviceAPI::class.java)
+            val ntfsType = NTFSFileSystemType()
+            if (ntfsType.supports(null, bootBytes, apiRef)) {
+                val jfs = ntfsType.create(jnodeDevice, true)
+                return JNodeUsbFileSystemAdapter(jfs, isNtfs = true)
+            }
 
-        val exfatType = ExFatFileSystemType()
-        if (exfatType.supports(null, bootBytes, apiRef)) {
-            val jfs = exfatType.create(jnodeDevice, true)
-            return JNodeUsbFileSystemAdapter(jfs, isNtfs = false)
-        }
+            val exfatType = ExFatFileSystemType()
+            if (exfatType.supports(null, bootBytes, apiRef)) {
+                val jfs = exfatType.create(jnodeDevice, true)
+                return JNodeUsbFileSystemAdapter(jfs, isNtfs = false)
+            }
 
-        return null
+            null
+        } catch (_: Throwable) {
+            null
+        }
     }
 }
 

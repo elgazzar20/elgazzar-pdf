@@ -316,6 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             refreshPermissions()
             refreshDiagnostics()
+            usbExplorer.requestUsbPermissionForAllMassStorage()
             refreshUsbDevices()
             refreshDevicePdfs()
             startLocalPortalServer()
@@ -1969,7 +1970,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         val latency = (frame.receivedAtMillis - frame.sentTimestampMillis).coerceIn(0L, 999L)
         _uiState.update { state ->
+            val autoEnterFullscreen = !state.castReceiver.isReceiving &&
+                state.currentScreen != AppScreen.CAST_RECEIVER_FULLSCREEN
             state.copy(
+                currentScreen = if (autoEnterFullscreen) AppScreen.CAST_RECEIVER_FULLSCREEN else state.currentScreen,
                 castReceiverFrame = frame.bitmap,
                 castReceiver = CastReceiverState(
                     isReceiving = true,
@@ -2069,8 +2073,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val trees = settingsStore.loadPersistedUsbTreeUris()
             val (volumes, hw) = usbStorageEngine.discoverAllVolumes(trees)
-            _uiState.update {
-                it.copy(usb = it.usb.copy(volumes = volumes, hardwareDevices = hw))
+            _uiState.update { prev ->
+                val justFoundVolume = prev.usb.volumes.isEmpty() && volumes.isNotEmpty()
+                prev.copy(
+                    usb = prev.usb.copy(
+                        volumes = volumes,
+                        hardwareDevices = hw,
+                        showAutoAttachBanner = prev.usb.showAutoAttachBanner || justFoundVolume
+                    )
+                )
             }
         }
     }

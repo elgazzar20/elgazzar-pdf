@@ -17,6 +17,7 @@ class H264SurfaceDecoder {
     private var decoder: MediaCodec? = null
     private var configuredW = 0
     private var configuredH = 0
+    private var lastSpsPps: ByteArray? = null
     private val running = AtomicBoolean(false)
     private var workerThread: Thread? = null
 
@@ -27,6 +28,7 @@ class H264SurfaceDecoder {
         onStreamClosed: () -> Unit = {}
     ) {
         stop()
+        lastSpsPps = null
         running.set(true)
         workerThread = Thread({
             var frames = 0
@@ -35,7 +37,16 @@ class H264SurfaceDecoder {
             try {
                 while (running.get()) {
                     val pkt = H264StreamProtocol.readPacket(inputStream) ?: break
-                    val codec = ensureConfigured(pkt.width, pkt.height, outputSurface, if (pkt.isConfig) pkt.data else null)
+                    if (pkt.isConfig) {
+                        lastSpsPps = pkt.data
+                        ensureConfigured(pkt.width, pkt.height, outputSurface, pkt.data, forceReconfigure = true)
+                        onResolutionChanged(pkt.width, pkt.height, 0)
+                        // Skip re-queuing the exact same SPS/PPS already supplied in csd-0
+                        // (prevents faults on Allwinner H713 OMX.allwinner.video.decoder.avc).
+                        continue
+                    }
+                    val cfgBytes = lastSpsPps ?: continue
+                    val codec = ensureConfigured(pkt.width, pkt.height, outputSurface, cfgBytes, forceReconfigure = false)
                         ?: continue
 
                     val inIdx = codec.dequeueInputBuffer(15_000L)
@@ -43,11 +54,7 @@ class H264SurfaceDecoder {
                         val inBuf = codec.getInputBuffer(inIdx)
                         inBuf?.clear()
                         inBuf?.put(pkt.data)
-                        val codecFlags = when {
-                            pkt.isConfig -> MediaCodec.BUFFER_FLAG_CODEC_CONFIG
-                            pkt.isKeyFrame -> MediaCodec.BUFFER_FLAG_KEY_FRAME
-                            else -> 0
-                        }
+                        val codecFlags = if (pkt.isKeyFrame) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0
                         codec.queueInputBuffer(inIdx, 0, pkt.data.size, pkt.ptsMicros, codecFlags)
                     }
 
@@ -78,8 +85,14 @@ class H264SurfaceDecoder {
         }, "ElgazzarH264Decoder").apply { start() }
     }
 
-    private fun ensureConfigured(w: Int, h: Int, surface: Surface, spsPps: ByteArray?): MediaCodec? {
-        if (decoder != null && w == configuredW && h == configuredH) return decoder
+    private fun ensureConfigured(
+        w: Int,
+        h: Int,
+        surface: Surface,
+        spsPps: ByteArray,
+        forceReconfigure: Boolean
+    ): MediaCodec? {
+        if (!forceReconfigure && decoder != null && w == configuredW && h == configuredH) return decoder
         releaseCodec()
         if (w <= 0 || h <= 0) return null
         return try {
@@ -87,9 +100,7 @@ class H264SurfaceDecoder {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 }
-                if (spsPps != null) {
-                    setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(spsPps))
-                }
+                setByteBuffer("csd-0", java.nio.ByteBuffer.wrap(spsPps))
             }
             val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
             codec.configure(format, surface, null, 0)

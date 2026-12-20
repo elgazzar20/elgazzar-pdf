@@ -24,7 +24,9 @@ object NetworkUtils {
                             val ip = addr.hostAddress ?: continue
                             foundIps.add("$name:$ip")
                             val isAp = name.contains("ap") || name.contains("softap") ||
-                                name.contains("swlan") || ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.")
+                                name.contains("swlan") || name.contains("p2p") ||
+                                ip.startsWith("192.168.43.") || ip.startsWith("192.168.137.") ||
+                                ip.startsWith("192.168.49.")
                             if (isAp) {
                                 bestIp = ip
                                 bestInterfaceName = name

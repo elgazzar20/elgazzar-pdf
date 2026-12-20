@@ -16,7 +16,7 @@ import com.example.ui.components.CompactToolTile
 import com.example.ui.theme.*
 
 /**
- * Elgazzar PDF v3.0 — Dedicated "أدوات" Tab keeping Home screen calm and uncluttered.
+ * Elgazzar PDF v5.0 — Dedicated "أدوات" Tab keeping Home screen calm and uncluttered.
  * Houses Offline PDF Utilities (Merge, Split, Compress, Images->PDF), Blank Math Graph Sheet,
  * Full Folder/File Browser (SAF), Image Gallery, and quick 4-Corner Keystone access.
  */
