@@ -141,6 +141,7 @@ class LocalPortalServer(
                             put("device", deviceTitleProvider())
                             put("document", docName)
                             put("page", pageText)
+                            put("pin", pinProvider())
                             put("pinRequired", true)
                         }
                         sendJson(output, 200, json.toString())

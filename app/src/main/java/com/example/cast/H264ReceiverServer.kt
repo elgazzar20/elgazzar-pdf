@@ -84,6 +84,7 @@ class H264ReceiverServer(
                 _status.value = H264ReceiverStatus(isStreaming = true, width = w, height = h, fps = fps)
             },
             onStreamClosed = {
+                runCatching { client.close() }
                 _status.value = H264ReceiverStatus(isStreaming = false)
             }
         )

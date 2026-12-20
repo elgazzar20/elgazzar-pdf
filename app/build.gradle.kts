@@ -11,8 +11,8 @@ android {
     applicationId = "com.pdfpro.projector"
     minSdk = 24
     targetSdk = 37
-    versionCode = 6
-    versionName = "5.0.1"
+    versionCode = 7
+    versionName = "5.0.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -124,6 +124,7 @@ dependencies {
   implementation(libs.libaums.javafs)
   implementation(libs.libadb.android)
   implementation(libs.conscrypt.android)
+  implementation(libs.zxing.core)
 
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

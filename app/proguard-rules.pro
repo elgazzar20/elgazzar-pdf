@@ -42,6 +42,7 @@
 
 # FileProvider & AndroidX core
 -keep class androidx.core.content.FileProvider { *; }
+-keep class com.google.zxing.** { *; }
 
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

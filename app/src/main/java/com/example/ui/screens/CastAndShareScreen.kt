@@ -72,6 +72,7 @@ fun CastAndShareScreen(
     onSendRemoteAction: (targetIp: String, pin: String, action: String, x: Float?, y: Float?) -> Unit,
     onOpenWifiDirectSettings: () -> Unit,
     onStartWifiDirectP2p: () -> Unit = {},
+    onScanProjectorQr: () -> Unit = {},
     onInstallReceivedApk: () -> Unit = {},
     onOpenCastReceiverFullscreen: () -> Unit
 ) {
@@ -92,8 +93,8 @@ fun CastAndShareScreen(
         mutableStateOf(bestPeer?.pinHint?.takeIf { it.isNotBlank() } ?: net.pairingPin)
     }
 
-    val portalUrl = remember(net.localIp, net.serverPort) {
-        "http://${net.localIp ?: "192.168.43.1"}:${net.serverPort}"
+    val portalUrl = remember(net.localIp, net.serverPort, net.pairingPin) {
+        "http://${net.localIp ?: "192.168.43.1"}:${net.serverPort}/?pin=${net.pairingPin}"
     }
     val qrMatrix = remember(portalUrl) { QrCodeGenerator.encode(portalUrl) }
 
@@ -208,10 +209,24 @@ fun CastAndShareScreen(
                                         )
                                     }
                                     Text(
-                                        text = "افتح Elgazzar PDF على هاتفك واضغط (اتصال وبث تلقائي) أو امسح الرمز بكاميرا الهاتف.",
+                                        text = "افتح Elgazzar PDF على هاتفك واضغط (مسح QR) أو (اتصال وبث تلقائي).",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = TextSecondary
                                     )
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = NavyBackground,
+                                            border = BorderStroke(1.dp, TvFocusCyan.copy(alpha = 0.5f))
+                                        ) {
+                                            Text(
+                                                text = "IP: ${net.localIp ?: "غير متصل بالشبكة"}  •  PIN: ${net.pairingPin}",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                                color = TvFocusCyan,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
                                     if (state.castReceiver.isReceiving) {
                                         Button(
                                             onClick = onOpenCastReceiverFullscreen,
@@ -382,28 +397,46 @@ fun CastAndShareScreen(
                                             color = TextSecondary,
                                             textAlign = TextAlign.Center
                                         )
-                                        Button(
-                                            onClick = onAutoDiscoverProjector,
-                                            enabled = !state.isAutoDiscoveringProjector,
-                                            shape = RoundedCornerShape(14.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 54.dp)
-                                                .testTag("auto_connect_cast_btn")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            if (state.isAutoDiscoveringProjector) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    strokeWidth = 2.dp,
-                                                    color = Color.White
-                                                )
-                                                Spacer(Modifier.width(10.dp))
-                                                Text("جاري البحث...")
-                                            } else {
-                                                Icon(Icons.Default.CastConnected, contentDescription = null)
-                                                Spacer(Modifier.width(8.dp))
-                                                Text("اتصال وبث تلقائي")
+                                            Button(
+                                                onClick = onAutoDiscoverProjector,
+                                                enabled = !state.isAutoDiscoveringProjector,
+                                                shape = RoundedCornerShape(14.dp),
+                                                colors = ButtonDefaults.buttonColors(containerColor = BrandBlue),
+                                                modifier = Modifier
+                                                    .weight(1.15f)
+                                                    .heightIn(min = 54.dp)
+                                                    .testTag("auto_connect_cast_btn")
+                                            ) {
+                                                if (state.isAutoDiscoveringProjector) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(18.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = Color.White
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text("جاري البحث...", maxLines = 1)
+                                                } else {
+                                                    Icon(Icons.Default.CastConnected, contentDescription = null)
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("بحث تلقائي", maxLines = 1)
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = onScanProjectorQr,
+                                                shape = RoundedCornerShape(14.dp),
+                                                border = BorderStroke(1.5.dp, TvFocusCyan),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 54.dp)
+                                                    .testTag("scan_projector_qr_btn")
+                                            ) {
+                                                Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = TvFocusCyan)
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("مسح QR", color = TextPrimary, maxLines = 1)
                                             }
                                         }
                                     }

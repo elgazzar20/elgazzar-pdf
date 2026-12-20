@@ -37,10 +37,15 @@ class LibaumsBackend(private val context: Context) {
         val fs: FileSystem,
         val partitionIndex: Int,
         val isReadOnly: Boolean,
-        val fsTypeLabel: String
+        val fsTypeLabel: String,
+        val volumeInfo: UsbVolumeInfo
     )
 
     private val activeMounts = LinkedHashMap<String, MountedPartition>()
+
+    @Volatile
+    var lastMountError: String? = null
+        private set
 
     init {
         runCatching {
@@ -66,51 +71,58 @@ class LibaumsBackend(private val context: Context) {
             for (massDev in devices) {
                 val usbDev: UsbDevice = massDev.usbDevice
                 if (!usbManager.hasPermission(usbDev)) continue
-                try {
-                    massDev.init()
-                    val partitions = massDev.partitions
-                    if (partitions.isEmpty()) {
-                        runCatching { massDev.close() }
-                        continue
-                    }
-                    partitions.forEachIndexed { pIdx, part ->
-                        val fs = part.fileSystem ?: return@forEachIndexed
-                        val key = "${usbDev.deviceName}#p$pIdx"
-                        val fsClassName = fs.javaClass.simpleName.lowercase(Locale.US)
-                        val isNtfs = (fs is JNodeUsbFileSystemAdapter && fs.isNtfs) ||
-                            fsClassName.contains("ntfs") || fs.volumeLabel.contains("NTFS", true)
-                        val isExfat = (fs is JNodeUsbFileSystemAdapter && !fs.isNtfs) ||
-                            fsClassName.contains("exfat")
-                        val isFat = !isNtfs && !isExfat
 
-                        val engineType = when {
-                            isNtfs -> UsbEngineType.LIBAUMS_NTFS_RO
-                            isExfat -> UsbEngineType.RAW_EXFAT
-                            else -> UsbEngineType.RAW_FAT32
+                // CRITICAL: Reuse already-mounted partitions instead of calling massDev.init() again!
+                // Re-initializing an already-claimed USB Mass Storage interface on HY300A (Android 9/11)
+                // causes claimInterface / SCSI reset failure and kills the active drive.
+                val existingForDevice = activeMounts.entries
+                    .filter { it.key.startsWith("${usbDev.deviceName}#") }
+                    .map { it.value.volumeInfo }
+                if (existingForDevice.isNotEmpty()) {
+                    results.addAll(existingForDevice)
+                    continue
+                }
+
+                var mountedOk = false
+                var lastErr: Exception? = null
+                for (attempt in 0..1) {
+                    try {
+                        massDev.init()
+                        val partitions = massDev.partitions
+                        if (partitions.isEmpty()) {
+                            runCatching { massDev.close() }
+                            lastErr = IllegalStateException("لم يُعثر على أقسام صالحة على الفلاشة")
+                            break
                         }
-                        val fsLabel = when {
-                            isNtfs -> "NTFS مباشر (قراءة فقط)"
-                            isExfat -> "exFAT مباشر (قراءة فقط)"
-                            else -> "FAT32 مباشر (قراءة وكتابة)"
-                        }
+                        partitions.forEachIndexed { pIdx, part ->
+                            val fs = part.fileSystem
+                            val key = "${usbDev.deviceName}#p$pIdx"
+                            val fsClassName = fs.javaClass.simpleName.lowercase(Locale.US)
+                            val isNtfs = (fs is JNodeUsbFileSystemAdapter && fs.isNtfs) ||
+                                fsClassName.contains("ntfs") || fs.volumeLabel.contains("NTFS", true)
+                            val isExfat = (fs is JNodeUsbFileSystemAdapter && !fs.isNtfs) ||
+                                fsClassName.contains("exfat")
+                            val isFat = !isNtfs && !isExfat
 
-                        activeMounts[key] = MountedPartition(
-                            massDevice = massDev,
-                            fs = fs,
-                            partitionIndex = pIdx,
-                            isReadOnly = !isFat,
-                            fsTypeLabel = fsLabel
-                        )
+                            val engineType = when {
+                                isNtfs -> UsbEngineType.LIBAUMS_NTFS_RO
+                                isExfat -> UsbEngineType.RAW_EXFAT
+                                else -> UsbEngineType.RAW_FAT32
+                            }
+                            val fsLabel = when {
+                                isNtfs -> "NTFS مباشر (قراءة فقط)"
+                                isExfat -> "exFAT مباشر (قراءة فقط)"
+                                else -> "FAT32 مباشر (قراءة وكتابة)"
+                            }
 
-                        val cap = runCatching { fs.capacity }.getOrDefault(0L)
-                        val free = runCatching { fs.freeSpace }.getOrDefault(0L)
-                        val label = runCatching { fs.volumeLabel }.getOrNull()
-                            ?.takeIf { it.isNotBlank() }
-                            ?: usbDev.productName
-                            ?: "فلاشة USB"
+                            val cap = runCatching { fs.capacity }.getOrDefault(0L)
+                            val free = runCatching { fs.freeSpace }.getOrDefault(0L)
+                            val label = runCatching { fs.volumeLabel }.getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                                ?: usbDev.productName
+                                ?: "فلاشة USB"
 
-                        results.add(
-                            UsbVolumeInfo(
+                            val volInfo = UsbVolumeInfo(
                                 id = "libaums_$key",
                                 label = label,
                                 uuid = String.format("VID:%04X PID:%04X", usbDev.vendorId, usbDev.productId),
@@ -124,11 +136,31 @@ class LibaumsBackend(private val context: Context) {
                                 fsSummary = fsLabel,
                                 needsPermission = false
                             )
-                        )
+
+                            activeMounts[key] = MountedPartition(
+                                massDevice = massDev,
+                                fs = fs,
+                                partitionIndex = pIdx,
+                                isReadOnly = !isFat,
+                                fsTypeLabel = fsLabel,
+                                volumeInfo = volInfo
+                            )
+                            results.add(volInfo)
+                        }
+                        mountedOk = true
+                        lastMountError = null
+                        break
+                    } catch (e: Exception) {
+                        lastErr = e
+                        runCatching { massDev.close() }
+                        if (attempt == 0) {
+                            kotlinx.coroutines.delay(350L)
+                        }
                     }
-                } catch (e: Exception) {
-                    Log.w("LibaumsBackend", "Mount failed on ${usbDev.deviceName}: ${e.message}")
-                    runCatching { massDev.close() }
+                }
+                if (!mountedOk && lastErr != null) {
+                    lastMountError = lastErr.message
+                    Log.w("LibaumsBackend", "Mount failed on ${usbDev.deviceName}: ${lastErr.message}")
                 }
             }
             results

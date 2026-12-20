@@ -13,6 +13,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
 import java.net.URLEncoder
 import java.util.concurrent.atomic.AtomicBoolean
@@ -289,34 +291,73 @@ object LanClient {
         lastKnownIp: String?,
         port: Int = 8080
     ): List<DiscoveredPeer> = withContext(Dispatchers.IO) {
-        val candidates = LinkedHashSet<String>()
-        if (!lastKnownIp.isNullOrBlank() && lastKnownIp != localIp) candidates.add(lastKnownIp)
-        if (!hotspotGatewayIp.isNullOrBlank() && hotspotGatewayIp != localIp) candidates.add(hotspotGatewayIp)
-        candidates.add("192.168.43.1")
-        candidates.add("192.168.49.1")
-        if (!localIp.isNullOrBlank() && localIp.count { it == '.' } == 3) {
-            val prefix = localIp.substringBeforeLast(".")
-            candidates.add("$prefix.1")
-            // Common DHCP client slots for smart projectors connected to phone hotspot or home router
-            for (host in listOf(2, 3, 4, 5, 10, 20, 50, 100, 101, 102, 103, 104, 105, 110, 120, 150, 200, 201, 202)) {
-                val ip = "$prefix.$host"
-                if (ip != localIp) candidates.add(ip)
+        val myIps = NetworkUtils.getAllLocalIpv4Addresses().toMutableSet()
+        if (!localIp.isNullOrBlank()) myIps.add(localIp)
+
+        // Priority hosts first (last known IP, gateway, common hotspot gateways)
+        val priorityCandidates = LinkedHashSet<String>()
+        if (!lastKnownIp.isNullOrBlank() && lastKnownIp !in myIps) priorityCandidates.add(lastKnownIp)
+        if (!hotspotGatewayIp.isNullOrBlank() && hotspotGatewayIp !in myIps) priorityCandidates.add(hotspotGatewayIp)
+        listOf("192.168.43.1", "192.168.49.1", "192.168.137.1").forEach { if (it !in myIps) priorityCandidates.add(it) }
+
+        val quickFound = coroutineScope {
+            priorityCandidates.map { ip -> async { probeSingleHost(ip, port) } }.awaitAll().filterNotNull()
+        }
+        if (quickFound.isNotEmpty()) return@withContext quickFound
+
+        // Full /24 subnet scan (all .1..254) across every active Wi-Fi / Hotspot / Wi-Fi Direct subnet!
+        // Uses fast 280ms TCP port-8080 check in chunks of 48 -> completes in ~1.5s and finds any random DHCP IP.
+        val subnets = LinkedHashSet<String>()
+        myIps.forEach { ip ->
+            if (ip.count { it == '.' } == 3) subnets.add(ip.substringBeforeLast("."))
+        }
+        if (!hotspotGatewayIp.isNullOrBlank() && hotspotGatewayIp.count { it == '.' } == 3) {
+            subnets.add(hotspotGatewayIp.substringBeforeLast("."))
+        }
+        if (subnets.isEmpty()) subnets.add("192.168.43")
+
+        val allIps = buildList {
+            subnets.forEach { prefix ->
+                for (host in 1..254) {
+                    val ip = "$prefix.$host"
+                    if (ip !in myIps && ip !in priorityCandidates) add(ip)
+                }
             }
         }
-        coroutineScope {
-            candidates.map { ip ->
-                async {
-                    probeSingleHost(ip, port)
+
+        val found = mutableListOf<DiscoveredPeer>()
+        for (chunk in allIps.chunked(48)) {
+            val openIps = coroutineScope {
+                chunk.map { ip ->
+                    async {
+                        val open = try {
+                            Socket().use { s ->
+                                s.connect(InetSocketAddress(ip, port), 280)
+                                true
+                            }
+                        } catch (_: Exception) {
+                            false
+                        }
+                        if (open) ip else null
+                    }
+                }.awaitAll().filterNotNull()
+            }
+            if (openIps.isNotEmpty()) {
+                val peers = coroutineScope {
+                    openIps.map { ip -> async { probeSingleHost(ip, port) } }.awaitAll().filterNotNull()
                 }
-            }.awaitAll().filterNotNull()
+                found.addAll(peers)
+                if (found.isNotEmpty()) break
+            }
         }
+        found
     }
 
     private fun probeSingleHost(ip: String, port: Int): DiscoveredPeer? {
         return try {
             val conn = (URL("http://$ip:$port/api/status").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 550
-                readTimeout = 650
+                connectTimeout = 700
+                readTimeout = 800
                 requestMethod = "GET"
             }
             val code = conn.responseCode
@@ -324,11 +365,13 @@ object LanClient {
             conn.disconnect()
             if (code == 200) {
                 val obj = JSONObject(body)
+                if (!obj.optBoolean("ok", false)) return null
                 DiscoveredPeer(
                     deviceName = obj.optString("device", "بروجكتور Elgazzar PDF"),
                     ip = ip,
                     port = port,
                     isProjector = true,
+                    pinHint = obj.optString("pin", ""),
                     lastSeenMillis = System.currentTimeMillis()
                 )
             } else null

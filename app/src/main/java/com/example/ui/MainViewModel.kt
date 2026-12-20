@@ -480,6 +480,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         saveLastRemoteIp(peer.ip)
     }
 
+    fun connectFromQr(ip: String, port: Int, pin: String) {
+        val cleanIp = ip.trim()
+        if (cleanIp.isBlank()) return
+        saveLastRemoteIp(cleanIp)
+        val scannedPeer = DiscoveredPeer(
+            deviceName = "بروجكتور ($cleanIp)",
+            ip = cleanIp,
+            port = port,
+            isProjector = true,
+            pinHint = pin.trim(),
+            lastSeenMillis = System.currentTimeMillis()
+        )
+        _uiState.update { state ->
+            val merged = (listOf(scannedPeer) + state.network.discoveredPeers).distinctBy { it.ip }
+            state.copy(
+                network = state.network.copy(discoveredPeers = merged),
+                toastMessage = "تم ربط البروجكتور ($cleanIp) عبر QR بنجاح — اضغط بدء الآن!"
+            )
+        }
+        // Also ping /api/status in background to confirm projector name & PIN if QR had no PIN
+        viewModelScope.launch {
+            val res = LanClient.pingDevice(cleanIp, port)
+            res.onSuccess { status ->
+                _uiState.update { state ->
+                    val updated = state.network.discoveredPeers.map { p ->
+                        if (p.ip == cleanIp) p.copy(deviceName = status.deviceName) else p
+                    }
+                    state.copy(network = state.network.copy(discoveredPeers = updated))
+                }
+            }
+        }
+    }
+
     fun navigateTo(screen: AppScreen) {
         if (screen == AppScreen.USB_EXPLORER) refreshUsbDevices()
         if (screen == AppScreen.CAST_SHARE) refreshNetworkInfo()
@@ -2273,6 +2306,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun navigateUsbUp() {
         val usb = _uiState.value.usb
+        // libaums path stack navigation (FAT32 / exFAT / NTFS Read-Only)
+        if (usb.activeRawDeviceName != null && usb.activeDirectPath != null) {
+            if (usb.folderStack.size <= 1) {
+                clearActiveUsbBrowse()
+                return
+            }
+            val parentStack = usb.folderStack.dropLast(1)
+            val parentPath = parentStack.last()
+            viewModelScope.launch {
+                _uiState.update { it.copy(usb = it.usb.copy(isLoading = true)) }
+                val items = usbStorageEngine.libaumsBackend.listDirectory(usb.activeRawDeviceName, parentPath)
+                _uiState.update {
+                    it.copy(usb = it.usb.copy(activeDirectPath = parentPath, folderStack = parentStack, entries = items, isLoading = false))
+                }
+            }
+            return
+        }
         if (usb.activeRawDeviceName != null) {
             if (usb.rawClusterStack.size <= 1) {
                 clearActiveUsbBrowse()
@@ -2339,7 +2389,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copyUsbEntryToInternal(entry: UsbFileEntry) {
         viewModelScope.launch {
-            val res = usbExplorer.copyEntryToInternalStorage(entry)
+            val res = usbStorageEngine.copyEntryToInternalStorage(entry)
             res.onSuccess { file ->
                 val type = UsbMonitorAndExplorer.inferDocType(file.name, null) ?: DocumentType.PDF
                 registerExportedFile(file, type, source = "نسخة من USB")

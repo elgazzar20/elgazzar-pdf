@@ -37,8 +37,10 @@ class H264ScreenEncoder(
     fun start(outputStreamProvider: () -> OutputStream?, onStats: (fps: Int, kbps: Int) -> Unit = { _, _ -> }, onError: (String) -> Unit = {}) {
         if (!running.compareAndSet(false, true)) return
         try {
-            val evenW = (width / 2) * 2
-            val evenH = (height / 2) * 2
+            // Align to 16-pixel macroblock boundaries so Qualcomm/MediaTek encoders and
+            // Allwinner H713 hardware H.264 decoders never reject portrait phone dimensions.
+            val evenW = ((width / 16) * 16).coerceAtLeast(320)
+            val evenH = ((height / 16) * 16).coerceAtLeast(320)
             val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, evenW, evenH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, initialBitrateBps)

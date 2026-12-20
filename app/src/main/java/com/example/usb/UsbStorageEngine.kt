@@ -50,8 +50,8 @@ class UsbStorageEngine(
             }
 
             val combined = buildList {
-                addAll(osVolumes)
                 addAll(libaumsVolumes)
+                addAll(osVolumes)
                 rawAndSaf.filter { v ->
                     v.engineType != UsbEngineType.ANDROID_SAF &&
                         libaumsVolumes.none { lv -> lv.rawDeviceName?.startsWith(v.rawDeviceName ?: "___") == true }
@@ -112,6 +112,20 @@ class UsbStorageEngine(
             )
         }
         legacyExplorer.streamRawEntryToCache(entry)
+    }
+
+    suspend fun copyEntryToInternalStorage(entry: UsbFileEntry): Result<File> = withContext(Dispatchers.IO) {
+        if (entry.uriString.startsWith("libaums://") && entry.rawDeviceName != null) {
+            val destDir = File(context.filesDir, "usb_imports").apply { mkdirs() }
+            val safeName = entry.name.replace(Regex("[^a-zA-Z0-9._\\u0600-\\u06FF -]"), "_")
+            val destFile = File(destDir, safeName)
+            return@withContext libaumsBackend.streamToFile(
+                mountKey = entry.rawDeviceName,
+                relativePath = entry.localPath ?: "/${entry.name}",
+                destFile = destFile
+            )
+        }
+        legacyExplorer.copyEntryToInternalStorage(entry)
     }
 
     suspend fun safeEjectAll() {

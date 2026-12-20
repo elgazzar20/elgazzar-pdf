@@ -78,6 +78,8 @@ class MainActivity : ComponentActivity() {
             var pendingCastParams by remember { mutableStateOf<CastStartParams?>(null) }
             var pendingSendTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
             var cameraPhotoUri by remember { mutableStateOf<Uri?>(null) }
+            var showQrScannerDialog by remember { mutableStateOf(false) }
+            var pendingQrCameraOpen by remember { mutableStateOf(false) }
 
             // Auto-refresh device PDFs, USB drives & permissions whenever user returns to app
             DisposableEffect(lifecycleOwner) {
@@ -198,8 +200,13 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestPermission()
             ) { granted ->
                 viewModel.refreshPermissions()
-                if (granted && state.showCameraKeystoneDialog) {
+                if (granted && pendingQrCameraOpen) {
+                    pendingQrCameraOpen = false
+                    showQrScannerDialog = true
+                } else if (granted && state.showCameraKeystoneDialog) {
                     launchWallPhotoCapture()
+                } else {
+                    pendingQrCameraOpen = false
                 }
             }
 
@@ -380,6 +387,14 @@ class MainActivity : ComponentActivity() {
                                     viewModel.transportManager.wirelessDirect.startWifiDirectGroupOrDiscover()
                                     viewModel.showToast("بدأ تشغيل Wi-Fi Direct المباشر")
                                 },
+                                onScanProjectorQr = {
+                                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                                        showQrScannerDialog = true
+                                    } else {
+                                        pendingQrCameraOpen = true
+                                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
                                 onInstallReceivedApk = { viewModel.installPendingReceivedApk() },
                                 onOpenCastReceiverFullscreen = { viewModel.navigateTo(AppScreen.CAST_RECEIVER_FULLSCREEN) }
                             )
@@ -511,8 +526,12 @@ class MainActivity : ComponentActivity() {
                                 onRefresh = { viewModel.refreshUsbDevices() },
                                 onRequestRawUsbPermission = { viewModel.requestRawUsbPermission(it) },
                                 onRequestSafTree = { uuid ->
-                                    val intent = viewModel.usbExplorer.buildOpenDocumentTreeIntentForVolume(uuid)
-                                    usbTreeLauncher.launch(intent)
+                                    runCatching {
+                                        val intent = viewModel.usbExplorer.buildOpenDocumentTreeIntentForVolume(uuid)
+                                        usbTreeLauncher.launch(intent)
+                                    }.onFailure {
+                                        viewModel.showToast("البروجكتور لا يدعم متصفح ملفات النظام — اضغط على زر (فتح) أو (السماح) للقراءة المباشرة")
+                                    }
                                 },
                                 onBrowseVolume = { viewModel.browseDirectVolume(it) },
                                 onOpenEntry = { viewModel.openUsbEntry(it) },
@@ -638,6 +657,16 @@ class MainActivity : ComponentActivity() {
                             onUpdateCalibration = { viewModel.updateCalibration(it) },
                             onToast = { viewModel.showToast(it) },
                             onDismiss = { viewModel.setShowCalibrationDialog(false) }
+                        )
+                    }
+
+                    if (showQrScannerDialog) {
+                        QrScannerDialog(
+                            onQrParsed = { parsed ->
+                                showQrScannerDialog = false
+                                viewModel.connectFromQr(parsed.ip, parsed.port, parsed.pin)
+                            },
+                            onDismiss = { showQrScannerDialog = false }
                         )
                     }
 

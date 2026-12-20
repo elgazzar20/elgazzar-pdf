@@ -122,8 +122,8 @@ class ScreenCastService : Service() {
             val metrics = resources.displayMetrics
             val aspect = metrics.widthPixels.toFloat() / metrics.heightPixels.coerceAtLeast(1).toFloat()
             val maxAllowedH = if (isLowRam) 480 else 720
-            val capH = targetHeight.coerceIn(360, maxAllowedH)
-            val capW = (((capH * aspect).toInt() / 2) * 2).coerceAtLeast(320)
+            val capH = ((targetHeight.coerceIn(360, maxAllowedH) / 16) * 16).coerceAtLeast(352)
+            val capW = ((((capH * aspect).toInt() + 8) / 16) * 16).coerceAtLeast(320)
             jpegQuality = if (isLowRam) 50 else 62
 
             captureThread = HandlerThread("ElgazzarCastCapture").apply { start() }
@@ -277,6 +277,8 @@ class ScreenCastService : Service() {
                 initialBitrateBps = bitrate
             )
             h264Encoder = enc
+            val startedAt = System.currentTimeMillis()
+            val fallbackTriggered = AtomicBoolean(false)
             enc.start(
                 outputStreamProvider = { if (sock.isConnected && !sock.isClosed) outStream else null },
                 onStats = { fpsNow, kbps ->
@@ -289,6 +291,19 @@ class ScreenCastService : Service() {
                 },
                 onError = { err ->
                     _status.value = _status.value.copy(lastError = err)
+                    // If projector rejected H.264 within first 5 seconds, switch cleanly to HTTP JPEG!
+                    if (System.currentTimeMillis() - startedAt < 5_000L && fallbackTriggered.compareAndSet(false, true)) {
+                        runCatching { h264Encoder?.stop() }
+                        runCatching { h264Socket?.close() }
+                        h264Encoder = null
+                        h264Socket = null
+                        val handler = captureHandler
+                        if (handler != null && mediaProjection != null) {
+                            handler.post {
+                                startJpegFallback(projection, capW, capH, densityDpi, isLowRam, handler)
+                            }
+                        }
+                    }
                 }
             )
             _status.value = ScreenSenderStatus(

@@ -239,11 +239,17 @@ class UsbMonitorAndExplorer(private val context: Context) {
             if (!vol.isRemovable) return@forEachIndexed
             val dir: File? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) vol.directory else null
             val path = dir?.absolutePath ?: vol.uuid?.let { "/storage/$it" }
-            val (total, free) = statPath(path)
             val matchedTree = persistedTrees.firstOrNull { tree ->
                 val uuid = vol.uuid
                 uuid != null && tree.contains(uuid, ignoreCase = true)
             }
+            val directReadable = path != null && runCatching {
+                val f = File(path)
+                f.exists() && f.isDirectory && f.canRead() && f.listFiles() != null
+            }.getOrDefault(false)
+            // Skip phantom/unreadable Android OS mounts on HY300A so our direct libaums/raw USB driver takes priority!
+            if (!directReadable && matchedTree == null) return@forEachIndexed
+            val (total, free) = statPath(path)
             volumes.add(
                 UsbVolumeInfo(
                     id = vol.uuid ?: "vol_$idx",

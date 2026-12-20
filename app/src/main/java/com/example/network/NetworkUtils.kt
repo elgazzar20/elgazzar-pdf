@@ -6,6 +6,35 @@ import java.net.NetworkInterface
 
 object NetworkUtils {
 
+    /**
+     * Returns ALL active private IPv4 addresses on this device (Hotspot AP, Wi-Fi, Wi-Fi Direct, Ethernet)
+     * so full-subnet discovery finds the projector even when cellular data + Mobile Hotspot are both active.
+     */
+    fun getAllLocalIpv4Addresses(): List<String> {
+        val out = LinkedHashSet<String>()
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            for (ni in interfaces) {
+                try {
+                    if (!ni.isUp || ni.isLoopback) continue
+                    val name = ni.name.orEmpty().lowercase()
+                    if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun")) continue
+                    for (addr in ni.inetAddresses?.toList().orEmpty()) {
+                        if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                            val ip = addr.hostAddress ?: continue
+                            if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
+                                out.add(ip)
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out.toList()
+    }
+
     fun inspectNetwork(serverRunning: Boolean, serverPort: Int, pairingPin: String): NetworkSnapshot {
         var bestIp: String? = null
         var hotspotLikely = false
