@@ -24,10 +24,15 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.cast.H264ScreenEncoder
+import com.example.cast.H264StreamProtocol
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
 
 data class ScreenSenderStatus(
@@ -48,6 +53,8 @@ class ScreenCastService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var imageReader: ImageReader? = null
+    private var h264Encoder: H264ScreenEncoder? = null
+    private var h264Socket: Socket? = null
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
     private val isEncoding = AtomicBoolean(false)
@@ -131,6 +138,31 @@ class ScreenCastService : Service() {
             projectionCallback = callback
             projection.registerCallback(callback, captureHandler)
 
+            // Phase 7.1 Primary Path: Hardware H.264 MediaCodec over direct TCP port 8082 (5-10x lighter than JPEG!)
+            // MUST execute socket.connect() off the main thread to avoid NetworkOnMainThreadException!
+            val capHandler = captureHandler!!
+            capHandler.post {
+                val h264Started = tryStartHardwareH264(projection, capW, capH, metrics.densityDpi, isLowRam)
+                if (!h264Started && mediaProjection != null) {
+                    startJpegFallback(projection, capW, capH, metrics.densityDpi, isLowRam, capHandler)
+                }
+            }
+        } catch (e: Exception) {
+            _status.value = ScreenSenderStatus(isCasting = false, lastError = e.message)
+            stopCasting()
+            stopSelf()
+        }
+    }
+
+    private fun startJpegFallback(
+        projection: MediaProjection,
+        capW: Int,
+        capH: Int,
+        densityDpi: Int,
+        isLowRam: Boolean,
+        capHandler: Handler
+    ) {
+        try {
             val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
             imageReader = reader
             val effectiveFps = if (isLowRam) minOf(targetFps, 10) else targetFps.coerceIn(8, 24)
@@ -194,17 +226,17 @@ class ScreenCastService : Service() {
                     try { image.close() } catch (_: Exception) {}
                     isEncoding.set(false)
                 }
-            }, captureHandler)
+            }, capHandler)
 
             virtualDisplay = projection.createVirtualDisplay(
                 "ElgazzarCastVirtualDisplay",
                 capW,
                 capH,
-                metrics.densityDpi,
+                densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader.surface,
                 null,
-                captureHandler
+                capHandler
             )
 
             _status.value = ScreenSenderStatus(
@@ -220,7 +252,64 @@ class ScreenCastService : Service() {
         }
     }
 
+    private fun tryStartHardwareH264(
+        projection: MediaProjection,
+        capW: Int,
+        capH: Int,
+        densityDpi: Int,
+        isLowRam: Boolean
+    ): Boolean {
+        return try {
+            val sock = Socket()
+            sock.tcpNoDelay = true
+            sock.sendBufferSize = 256 * 1024
+            sock.connect(InetSocketAddress(targetIp, H264StreamProtocol.DEFAULT_H264_PORT), 1800)
+            h264Socket = sock
+            val outStream: OutputStream = sock.getOutputStream()
+            val encFps = if (isLowRam) 20 else targetFps.coerceIn(20, 30)
+            val bitrate = if (isLowRam) 1_600_000 else 2_500_000
+            val enc = H264ScreenEncoder(
+                mediaProjection = projection,
+                width = capW,
+                height = capH,
+                densityDpi = densityDpi,
+                fps = encFps,
+                initialBitrateBps = bitrate
+            )
+            h264Encoder = enc
+            enc.start(
+                outputStreamProvider = { if (sock.isConnected && !sock.isClosed) outStream else null },
+                onStats = { fpsNow, kbps ->
+                    _status.value = ScreenSenderStatus(
+                        isCasting = true,
+                        targetIp = targetIp,
+                        resolutionLabel = "H.264 ${capW}x${capH} (${kbps}kbps)",
+                        fps = fpsNow
+                    )
+                },
+                onError = { err ->
+                    _status.value = _status.value.copy(lastError = err)
+                }
+            )
+            _status.value = ScreenSenderStatus(
+                isCasting = true,
+                targetIp = targetIp,
+                resolutionLabel = "H.264 ${capW}x${capH}",
+                fps = encFps
+            )
+            true
+        } catch (_: Exception) {
+            runCatching { h264Socket?.close() }
+            h264Socket = null
+            false
+        }
+    }
+
     private fun stopCasting() {
+        try { h264Encoder?.stop() } catch (_: Exception) {}
+        try { h264Socket?.close() } catch (_: Exception) {}
+        h264Encoder = null
+        h264Socket = null
         try { virtualDisplay?.release() } catch (_: Exception) {}
         try { imageReader?.setOnImageAvailableListener(null, null) } catch (_: Exception) {}
         try { imageReader?.close() } catch (_: Exception) {}

@@ -2,6 +2,9 @@ package com.example.ui.screens
 
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.SurfaceTexture
+import android.view.Surface
+import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
@@ -33,6 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.cast.H264ReceiverServer
 import com.example.core.QrCodeGenerator
 import com.example.data.*
 import com.example.projector.KeystoneProjectionEngine
@@ -41,6 +46,7 @@ import com.example.ui.components.AppNavigationShell
 import com.example.ui.components.QrCodeCanvas
 import com.example.ui.components.buildCombinedColorMatrixValues
 import com.example.ui.theme.*
+import com.example.ui.viewer.ImmersiveFullscreenEffect
 
 /**
  * Elgazzar PDF v3.0 — Ultra-Simple 1-Tap "بث ومشاركة" Screen.
@@ -65,6 +71,8 @@ fun CastAndShareScreen(
     onSendFileToProjector: (targetIp: String, pin: String) -> Unit,
     onSendRemoteAction: (targetIp: String, pin: String, action: String, x: Float?, y: Float?) -> Unit,
     onOpenWifiDirectSettings: () -> Unit,
+    onStartWifiDirectP2p: () -> Unit = {},
+    onInstallReceivedApk: () -> Unit = {},
     onOpenCastReceiverFullscreen: () -> Unit
 ) {
     BackHandler { onBack() }
@@ -100,7 +108,23 @@ fun CastAndShareScreen(
             onSelectScreen = onNavigate,
             topBar = {
                 TopAppBar(
-                    title = { Text("بث ومشاركة", style = MaterialTheme.typography.titleLarge) },
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("بث ومشاركة", style = MaterialTheme.typography.titleLarge)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = BrandBlue.copy(alpha = 0.22f),
+                                border = BorderStroke(1.dp, TvFocusCyan.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = state.activeTransportChannel.arabicBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TvFocusCyan,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = NavyBackground,
                         titleContentColor = TextPrimary
@@ -115,6 +139,34 @@ fun CastAndShareScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                state.pendingReceivedApkPath?.let { apkPath ->
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = NavySurfaceElevated,
+                            border = BorderStroke(1.5.dp, StatusGreen),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("تم استلام تطبيق APK جاهز للتثبيت", style = MaterialTheme.typography.titleSmall, color = StatusGreen)
+                                    Text(apkPath.substringAfterLast('\\').substringAfterLast('/'), style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                                }
+                                Button(
+                                    onClick = onInstallReceivedApk,
+                                    colors = ButtonDefaults.buttonColors(containerColor = StatusGreen)
+                                ) {
+                                    Text("تثبيت الآن", color = Color.White)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (isProjector) {
                     // PROJECTOR DEFAULT VIEW: Calm single QR card ready to receive cast or files!
                     item {
@@ -242,10 +294,11 @@ fun CastAndShareScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                // Smooth Radar Pulse Circle
+                                // Smooth Radar Pulse Circle (disabled in Lite Mode for weak HY300A)
                                 RadarPulseIcon(
                                     isScanning = state.isAutoDiscoveringProjector,
-                                    isConnected = isBroadcasting || bestPeer != null
+                                    isConnected = isBroadcasting || bestPeer != null,
+                                    liteMode = state.preferences.liteMode
                                 )
 
                                 when {
@@ -478,10 +531,10 @@ fun CastAndShareScreen(
                                             ) { Text("بدء بالـ IP") }
 
                                             OutlinedButton(
-                                                onClick = onOpenWifiDirectSettings,
+                                                onClick = onStartWifiDirectP2p,
                                                 shape = RoundedCornerShape(12.dp),
                                                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                            ) { Text("Wi-Fi Direct") }
+                                            ) { Text("Wi-Fi Direct مباشر") }
                                         }
 
                                         HorizontalDivider(color = NavyBorder)
@@ -541,19 +594,25 @@ fun CastAndShareScreen(
 @Composable
 private fun RadarPulseIcon(
     isScanning: Boolean,
-    isConnected: Boolean
+    isConnected: Boolean,
+    liteMode: Boolean = false
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "radar")
-    val pulse by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseRadius"
-    )
     val ringColor = if (isConnected) StatusGreen else BrandBlue
+    val pulse = if (liteMode || !isScanning) {
+        0.92f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "radar")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0.55f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseRadius"
+        )
+        animated
+    }
 
     Box(
         modifier = Modifier.size(84.dp),
@@ -579,79 +638,6 @@ private fun RadarPulseIcon(
                 contentDescription = null,
                 tint = ringColor,
                 modifier = Modifier.size(26.dp)
-            )
-        }
-    }
-}
-
-/**
- * Fullscreen Screen-Mirroring Receiver with REAL 4-Corner Keystone Perspective Warp
- * AND live Picture Calibration ColorMatrix filter!
- */
-@Composable
-fun CastReceiverFullscreenScreen(
-    state: AppUiState,
-    onExit: () -> Unit
-) {
-    BackHandler { onExit() }
-    val bmp = state.castReceiverFrame
-    val colorMatrixVals = remember(state.calibration) {
-        buildCombinedColorMatrixValues(DisplayFilter.NORMAL, state.calibration)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable { onExit() }
-    ) {
-        if (bmp != null && !bmp.isRecycled) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cw = size.width
-                val ch = size.height
-                val warp = KeystoneProjectionEngine.buildWarpMatrix(cw, ch, state.keystone)
-                val scale = minOf(cw / bmp.width.coerceAtLeast(1), ch / bmp.height.coerceAtLeast(1))
-                val drawW = bmp.width * scale
-                val drawH = bmp.height * scale
-                val left = (cw - drawW) / 2f
-                val top = (ch - drawH) / 2f
-
-                drawIntoCanvas { canvas ->
-                    val native = canvas.nativeCanvas
-                    native.save()
-                    native.concat(warp)
-                    val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-                    colorMatrixVals?.let { vals ->
-                        paint.colorFilter = android.graphics.ColorMatrixColorFilter(vals)
-                    }
-                    native.drawBitmap(bmp, null, RectF(left, top, left + drawW, top + drawH), paint)
-                    native.restore()
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.align(Alignment.Center),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                CircularProgressIndicator(color = BrandBlue)
-                Text("بانتظار إطار البث من الهاتف...", color = TextPrimary)
-            }
-        }
-
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = NavySurface.copy(alpha = 0.72f),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(12.dp)
-        ) {
-            Text(
-                text = "Elgazzar PDF · ${state.castReceiver.fps} FPS · اضغط للخروج",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextPrimary,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
         }
     }

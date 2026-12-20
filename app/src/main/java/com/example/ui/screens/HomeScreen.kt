@@ -617,163 +617,21 @@ fun HomeScreen(
     }
 
     // --- Clean Lightweight Dialogs for Collections, Tag Assignment, Rename Label, File Info & Delete ---
-    if (showNewCollectionDialog) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showNewCollectionDialog = false },
-            containerColor = NavySurfaceElevated,
-            title = { Text("إنشاء تصنيف جديد", color = TextPrimary) },
-            text = {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("اسم التصنيف (مثل: فيزياء، الصف الثالث)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onCreateCollection(name)
-                        showNewCollectionDialog = false
-                    },
-                    enabled = name.isNotBlank()
-                ) { Text("إضافة") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewCollectionDialog = false }) { Text("إلغاء") }
-            }
-        )
-    }
-
-    tagTargetDoc?.let { target ->
-        // Refresh tags live from state
-        val liveTags = remember(target, state.docTagsMap) {
-            state.recentDocuments.firstOrNull { it.id == target.id }?.tags
-                ?: state.devicePdfs.firstOrNull { it.id == target.id }?.tags
-                ?: target.tags
-        }
-        AlertDialog(
-            onDismissRequest = { tagTargetDoc = null },
-            containerColor = NavySurfaceElevated,
-            title = { Text("تصنيفات: ${target.effectiveTitle}", color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    state.collections.forEach { tag ->
-                        val checked = liveTags.contains(tag)
-                        Surface(
-                            onClick = { onToggleDocTag(target, tag) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (checked) BrandBlue.copy(alpha = 0.18f) else NavySurface,
-                            border = BorderStroke(1.dp, if (checked) BrandBlue else NavyBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(tag, color = TextPrimary, style = MaterialTheme.typography.bodyLarge)
-                                Checkbox(checked = checked, onCheckedChange = { onToggleDocTag(target, tag) })
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { tagTargetDoc = null }) { Text("تم") }
-            }
-        )
-    }
-
-    renameTargetDoc?.let { target ->
-        var labelText by remember(target.id) { mutableStateOf(target.effectiveTitle) }
-        AlertDialog(
-            onDismissRequest = { renameTargetDoc = null },
-            containerColor = NavySurfaceElevated,
-            title = { Text("تغيير اسم العرض", color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        "يغيّر الاسم الظاهر داخل Elgazzar PDF دون تعديل أو نقل الملف الأصلي.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = labelText,
-                        onValueChange = { labelText = it },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(onClick = {
-                    onRenameDocLabel(target, labelText)
-                    renameTargetDoc = null
-                }) { Text("حفظ") }
-            },
-            dismissButton = {
-                TextButton(onClick = { renameTargetDoc = null }) { Text("إلغاء") }
-            }
-        )
-    }
-
-    infoTargetDoc?.let { target ->
-        val dateStr = remember(target.lastOpenedMillis) {
-            SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(target.lastOpenedMillis))
-        }
-        AlertDialog(
-            onDismissRequest = { infoTargetDoc = null },
-            containerColor = NavySurfaceElevated,
-            title = { Text("معلومات الملف", color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("الاسم: ${target.effectiveTitle}", color = TextPrimary, style = MaterialTheme.typography.bodyMedium)
-                    if (target.displayLabel != null) {
-                        Text("الاسم الأصلي: ${target.name}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text("الحجم: ${formatFileSize(target.fileSizeBytes)}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    if (target.type == DocumentType.PDF && target.pageCount > 0) {
-                        Text("عدد الصفحات: ${target.pageCount} (آخر صفحة: ${target.lastPage + 1})", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    }
-                    Text("المصدر: ${target.sourceLabel}", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    Text("آخر فتح: $dateStr", color = TextSecondary, style = MaterialTheme.typography.bodySmall)
-                    if (!target.localPath.isNullOrBlank()) {
-                        Text("المسار: ${target.localPath}", color = TextMuted, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { infoTargetDoc = null }) { Text("إغلاق") }
-            }
-        )
-    }
-
-    deleteTargetDoc?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deleteTargetDoc = null },
-            containerColor = NavySurfaceElevated,
-            title = { Text("تأكيد الحذف", color = TextPrimary) },
-            text = {
-                Text(
-                    "هل تريد حذف «${target.effectiveTitle}» من القائمة (ومسح النسخة المحلية إن كانت قابلة للكتابة)؟",
-                    color = TextSecondary
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onDeleteDoc(target)
-                        deleteTargetDoc = null
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandRed)
-                ) { Text("حذف", color = Color.White) }
-            },
-            dismissButton = {
-                TextButton(onClick = { deleteTargetDoc = null }) { Text("إلغاء") }
-            }
-        )
-    }
+    HomeLibraryDialogs(
+        state = state,
+        showNewCollectionDialog = showNewCollectionDialog,
+        onDismissNewCollection = { showNewCollectionDialog = false },
+        onCreateCollection = onCreateCollection,
+        tagTargetDoc = tagTargetDoc,
+        onDismissTagTarget = { tagTargetDoc = null },
+        onToggleDocTag = onToggleDocTag,
+        renameTargetDoc = renameTargetDoc,
+        onDismissRenameTarget = { renameTargetDoc = null },
+        onRenameDocLabel = onRenameDocLabel,
+        infoTargetDoc = infoTargetDoc,
+        onDismissInfoTarget = { infoTargetDoc = null },
+        deleteTargetDoc = deleteTargetDoc,
+        onDismissDeleteTarget = { deleteTargetDoc = null },
+        onDeleteDoc = onDeleteDoc
+    )
 }

@@ -35,6 +35,8 @@ class AppSettingsStore(private val context: Context) {
             defaultFilter = DisplayFilter.entries.firstOrNull { it.name == filterName } ?: DisplayFilter.NORMAL,
             defaultViewerMode = ViewerMode.entries.firstOrNull { it.name == modeName } ?: ViewerMode.SLIDE_HORIZONTAL,
             forceLtr = src.getBoolean(KEY_FORCE_LTR, false),
+            liteMode = prefs.getBoolean(KEY_LITE_MODE, false),
+            geminiApiKey = prefs.getString(KEY_GEMINI_API_KEY, "") ?: "",
             pairingPin = pin,
             lastRemoteTargetIp = src.getString(KEY_LAST_REMOTE_IP, "192.168.43.1") ?: "192.168.43.1",
             librarySortMode = LibrarySortMode.entries.firstOrNull { it.name == sortName } ?: LibrarySortMode.RECENT
@@ -47,6 +49,8 @@ class AppSettingsStore(private val context: Context) {
             .putString(KEY_DEFAULT_FILTER, appPrefs.defaultFilter.name)
             .putString(KEY_DEFAULT_VIEWER_MODE, appPrefs.defaultViewerMode.name)
             .putBoolean(KEY_FORCE_LTR, appPrefs.forceLtr)
+            .putBoolean(KEY_LITE_MODE, appPrefs.liteMode)
+            .putString(KEY_GEMINI_API_KEY, appPrefs.geminiApiKey.trim())
             .putString(KEY_PAIRING_PIN, appPrefs.pairingPin)
             .putString(KEY_LAST_REMOTE_IP, appPrefs.lastRemoteTargetIp)
             .putString(KEY_LIBRARY_SORT, appPrefs.librarySortMode.name)
@@ -94,28 +98,33 @@ class AppSettingsStore(private val context: Context) {
         val raw = prefs.getString(KEY_KEYSTONE_JSON, null) ?: return KeystoneState()
         return try {
             val obj = JSONObject(raw)
+            val defaults = KeystoneState.defaultRoomPresets()
             val presetsArr = obj.optJSONArray("roomPresets")
-            val presets = if (presetsArr != null && presetsArr.length() == 3) {
-                (0 until 3).map { idx ->
-                    val p = presetsArr.getJSONObject(idx)
-                    KeystoneRoomPreset(
-                        index = idx,
-                        name = p.optString("name", KeystoneState.defaultRoomPresets()[idx].name),
-                        topLeft = KeystoneCorner(p.optDouble("tlx", 0.0).toFloat(), p.optDouble("tly", 0.0).toFloat()),
-                        topRight = KeystoneCorner(p.optDouble("trx", 1.0).toFloat(), p.optDouble("try", 0.0).toFloat()),
-                        bottomLeft = KeystoneCorner(p.optDouble("blx", 0.0).toFloat(), p.optDouble("bly", 1.0).toFloat()),
-                        bottomRight = KeystoneCorner(p.optDouble("brx", 1.0).toFloat(), p.optDouble("bry", 1.0).toFloat()),
-                        verticalKeystone = p.optDouble("vk", 0.0).toFloat().coerceIn(-0.35f, 0.35f),
-                        horizontalKeystone = p.optDouble("hk", 0.0).toFloat().coerceIn(-0.35f, 0.35f),
-                        frameZoom = p.optDouble("zoom", 1.0).toFloat().coerceIn(0.60f, 1.0f),
-                        overscanPercent = p.optDouble("overscan", 0.0).toFloat().coerceIn(0f, 12f),
-                        rotationDeg = p.optInt("rot", 0),
-                        flipHorizontal = p.optBoolean("flipH", false),
-                        flipVertical = p.optBoolean("flipV", false)
-                    )
+            val presets = if (presetsArr != null && presetsArr.length() > 0) {
+                defaults.mapIndexed { idx, fallback ->
+                    if (idx < presetsArr.length()) {
+                        val p = presetsArr.getJSONObject(idx)
+                        KeystoneRoomPreset(
+                            index = idx,
+                            name = p.optString("name", fallback.name),
+                            topLeft = KeystoneCorner(p.optDouble("tlx", 0.0).toFloat(), p.optDouble("tly", 0.0).toFloat()),
+                            topRight = KeystoneCorner(p.optDouble("trx", 1.0).toFloat(), p.optDouble("try", 0.0).toFloat()),
+                            bottomLeft = KeystoneCorner(p.optDouble("blx", 0.0).toFloat(), p.optDouble("bly", 1.0).toFloat()),
+                            bottomRight = KeystoneCorner(p.optDouble("brx", 1.0).toFloat(), p.optDouble("bry", 1.0).toFloat()),
+                            verticalKeystone = p.optDouble("vk", 0.0).toFloat().coerceIn(-0.35f, 0.35f),
+                            horizontalKeystone = p.optDouble("hk", 0.0).toFloat().coerceIn(-0.35f, 0.35f),
+                            frameZoom = p.optDouble("zoom", 1.0).toFloat().coerceIn(0.60f, 1.0f),
+                            overscanPercent = p.optDouble("overscan", 0.0).toFloat().coerceIn(0f, 12f),
+                            rotationDeg = p.optInt("rot", 0),
+                            flipHorizontal = p.optBoolean("flipH", false),
+                            flipVertical = p.optBoolean("flipV", false)
+                        )
+                    } else {
+                        fallback
+                    }
                 }
             } else {
-                KeystoneState.defaultRoomPresets()
+                defaults
             }
             KeystoneState(
                 topLeft = KeystoneCorner(obj.optDouble("tlx", 0.0).toFloat(), obj.optDouble("tly", 0.0).toFloat()),
@@ -130,7 +139,7 @@ class AppSettingsStore(private val context: Context) {
                 flipHorizontal = obj.optBoolean("flipH", false),
                 flipVertical = obj.optBoolean("flipV", false),
                 autoGravityEnabled = obj.optBoolean("autoGravity", false),
-                activePresetIndex = obj.optInt("activePreset", 0).coerceIn(0, 2),
+                activePresetIndex = obj.optInt("activePreset", 0).coerceIn(0, defaults.lastIndex),
                 roomPresets = presets
             )
         } catch (_: Exception) {
@@ -359,6 +368,8 @@ class AppSettingsStore(private val context: Context) {
         private const val KEY_DEFAULT_FILTER = "default_filter"
         private const val KEY_DEFAULT_VIEWER_MODE = "default_viewer_mode"
         private const val KEY_FORCE_LTR = "force_ltr"
+        private const val KEY_LITE_MODE = "lite_mode"
+        private const val KEY_GEMINI_API_KEY = "gemini_api_key"
         private const val KEY_PAIRING_PIN = "pairing_pin"
         private const val KEY_LAST_REMOTE_IP = "last_remote_ip"
         private const val KEY_RECENT_DOCS = "recent_docs_json"

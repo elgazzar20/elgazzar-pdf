@@ -48,11 +48,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.*
 import com.example.pdf.LowRamPdfEngine
+import com.example.pdf.PdfSearchHit
 import com.example.projector.KeystoneProjectionEngine
 import com.example.ui.ViewerUiState
 import com.example.ui.components.buildCombinedColorFilter
 import com.example.ui.components.buildCombinedColorMatrixValues
 import com.example.ui.theme.*
+import com.example.ui.viewer.ImmersiveFullscreenEffect
+import com.example.ui.viewer.PdfSearchAndOutlineDialog
+import com.example.ui.viewer.ViewerKeyHandler
 import kotlinx.coroutines.delay
 import java.util.UUID
 
@@ -117,8 +121,10 @@ fun DocumentViewerScreen(
     onExportPng: () -> Unit,
     onExportPdf: () -> Unit,
     onExportToUsb: () -> Unit = {},
-    onShareDoc: () -> Unit
+    onShareDoc: () -> Unit,
+    onRunTextSearch: suspend (String) -> List<PdfSearchHit> = { emptyList() }
 ) {
+    ImmersiveFullscreenEffect(enabled = true)
     BackHandler {
         when {
             viewer.showMiniCalculator -> onToggleMiniCalculator(false)
@@ -137,9 +143,23 @@ fun DocumentViewerScreen(
     var showFilterMenu by remember { mutableStateOf(false) }
     var showThumbsDrawer by remember { mutableStateOf(false) }
     var showBookmarksDialog by remember { mutableStateOf(false) }
+    var showSearchAndOutline by remember { mutableStateOf(false) }
+    var searchInitialTab by remember { mutableIntStateOf(0) }
+    var digitJumpBuffer by remember { mutableStateOf("") }
+    var lastMenuDownAt by remember { mutableLongStateOf(0L) }
     var showGraphPlotter by remember { mutableStateOf(false) }
     var pendingTextPos by remember { mutableStateOf<NormPoint?>(null) }
     var panOffset by remember(viewer.currentPage) { mutableStateOf(Offset.Zero) }
+
+    // Auto-jump after typing page digits 0..9 on projector IR remote
+    LaunchedEffect(digitJumpBuffer) {
+        if (digitJumpBuffer.isNotEmpty()) {
+            delay(950L)
+            val target = (digitJumpBuffer.toIntOrNull() ?: 1) - 1
+            digitJumpBuffer = ""
+            onJumpToPage(target.coerceIn(0, totalPages - 1))
+        }
+    }
 
     // Real Freeze Screen Bitmap Snapshot: locks the visible bitmap even if teacher navigates/prepares behind the scenes
     var frozenBitmap by remember { mutableStateOf<Bitmap?>(null) }
@@ -204,36 +224,36 @@ fun DocumentViewerScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (ev.key) {
-                    Key.PageDown, Key.VolumeDown -> {
-                        onNextPage(); true
-                    }
-                    Key.PageUp, Key.VolumeUp -> {
-                        onPrevPage(); true
-                    }
-                    Key.DirectionRight -> {
-                        if (viewer.isRtlReading) onPrevPage() else onNextPage()
-                        true
-                    }
-                    Key.DirectionLeft -> {
-                        if (viewer.isRtlReading) onNextPage() else onPrevPage()
-                        true
-                    }
-                    Key.DirectionUp -> {
-                        if (viewer.zoomScale > 1f) { panOffset += Offset(0f, 60f); true } else { onZoomIn(); true }
-                    }
-                    Key.DirectionDown -> {
-                        if (viewer.zoomScale > 1f) { panOffset += Offset(0f, -60f); true } else { onZoomOut(); true }
-                    }
-                    Key.DirectionCenter, Key.Enter -> {
-                        onToggleControls(); true
-                    }
-                    Key.Menu -> {
-                        onToggleAnnotationDock(); true
-                    }
-                    else -> false
-                }
+                ViewerKeyHandler.handleKeyEvent(
+                    ev = ev,
+                    cb = ViewerKeyHandler.Callbacks(
+                        isRtlReading = viewer.isRtlReading,
+                        zoomScale = viewer.zoomScale,
+                        lastMenuDownAtMillis = lastMenuDownAt,
+                        onUpdateMenuDownAt = { lastMenuDownAt = it },
+                        onAppendDigit = { d -> if (digitJumpBuffer.length < 4) digitJumpBuffer += d },
+                        onConfirmDigitJumpIfPending = {
+                            if (digitJumpBuffer.isNotEmpty()) {
+                                val target = (digitJumpBuffer.toIntOrNull() ?: 1) - 1
+                                digitJumpBuffer = ""
+                                onJumpToPage(target.coerceIn(0, totalPages - 1))
+                                true
+                            } else false
+                        },
+                        onNextPage = onNextPage,
+                        onPrevPage = onPrevPage,
+                        onPanBy = { delta -> panOffset += delta },
+                        onZoomIn = onZoomIn,
+                        onZoomOut = onZoomOut,
+                        onToggleControls = onToggleControls,
+                        onOpenQuickToolsMenu = {
+                            if (!viewer.toolbar.isExpanded) onToggleAnnotationDock()
+                            else { searchInitialTab = 0; showSearchAndOutline = true }
+                        },
+                        onToggleAnnotationDock = onToggleAnnotationDock,
+                        onToggleBlackout = { onUpdateHelpers { it.copy(blackScreen = !it.blackScreen) } }
+                    )
+                )
             }
     ) {
         // 1. MAIN DOCUMENT CONTENT AREA
@@ -528,15 +548,18 @@ fun DocumentViewerScreen(
                                         showFilterMenu = false
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(if (viewer.fitMode == FitMode.FIT_PAGE) "ملاءمة العرض" else "ملاءمة الصفحة", color = TextPrimary)
-                                    },
-                                    onClick = {
-                                        onSetFitMode(if (viewer.fitMode == FitMode.FIT_PAGE) FitMode.FIT_WIDTH else FitMode.FIT_PAGE)
-                                        showFilterMenu = false
-                                    }
-                                )
+                                FitMode.entries.forEach { fm ->
+                                    DropdownMenuItem(
+                                        text = { Text("وضع العرض: ${fm.arabicLabel}", color = TextPrimary) },
+                                        leadingIcon = {
+                                            if (viewer.fitMode == fm) Icon(Icons.Default.Check, null, tint = TvFocusCyan)
+                                        },
+                                        onClick = {
+                                            onSetFitMode(fm)
+                                            showFilterMenu = false
+                                        }
+                                    )
+                                }
                                 HorizontalDivider(color = NavyBorder)
                                 DropdownMenuItem(
                                     text = {
@@ -627,8 +650,11 @@ fun DocumentViewerScreen(
                             Icon(Icons.Default.RotateRight, contentDescription = "تدوير 90 درجة", tint = TextPrimary)
                         }
                         if (viewer.document?.type == DocumentType.PDF) {
-                            IconButton(onClick = { showThumbsDrawer = !showThumbsDrawer }) {
-                                Icon(Icons.Default.ViewModule, contentDescription = "مصغرات الصفحات", tint = TextPrimary)
+                            IconButton(onClick = { searchInitialTab = 0; showSearchAndOutline = true }) {
+                                Icon(Icons.Default.Search, contentDescription = "بحث في نص الملف والفهرس", tint = TvFocusCyan)
+                            }
+                            IconButton(onClick = { searchInitialTab = 2; showSearchAndOutline = true }) {
+                                Icon(Icons.Default.ViewModule, contentDescription = "شبكة الصفحات والفهرس", tint = TextPrimary)
                             }
                         }
                         // Named Page Bookmarks Drawer + Favorite Button
@@ -860,6 +886,23 @@ fun DocumentViewerScreen(
             )
         }
 
+        // 8.5 REMOTE NUMERIC DIGIT JUMP PILL
+        if (digitJumpBuffer.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = NavySurface.copy(alpha = 0.96f),
+                border = BorderStroke(2.dp, TvFocusCyan),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Text(
+                    text = "انتقال إلى صفحة: $digitJumpBuffer",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = MonoFontFamily),
+                    color = TvFocusCyan,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp)
+                )
+            }
+        }
+
         // 8. BLACK SCREEN CURTAIN OVERLAY
         if (viewer.helpers.blackScreen) {
             Box(
@@ -1054,120 +1097,19 @@ fun DocumentViewerScreen(
             onDismiss = { showGraphPlotter = false }
         )
     }
-}
 
-@Composable
-private fun ContinuousPdfScrollView(
-    totalPages: Int,
-    pdfEngine: LowRamPdfEngine,
-    colorMatrixVals: FloatArray?,
-    keystone: KeystoneState,
-    onPageVisible: (Int) -> Unit,
-    onTap: () -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .clickable { onTap() },
-        contentPadding = PaddingValues(top = 68.dp, bottom = 72.dp, start = 10.dp, end = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items((0 until totalPages).toList(), key = { it }) { pageIdx ->
-            var bmp by remember(pageIdx) { mutableStateOf(pdfEngine.getCachedPage(pageIdx)) }
-            LaunchedEffect(pageIdx) {
-                onPageVisible(pageIdx)
-                if (bmp == null) {
-                    bmp = pdfEngine.renderPage(pageIdx)
-                }
-            }
-            val currentBmp = bmp
-            val aspect = if (currentBmp != null && !currentBmp.isRecycled && currentBmp.height > 0) {
-                (currentBmp.width.toFloat() / currentBmp.height.toFloat()).coerceIn(0.45f, 2.2f)
-            } else 0.72f
-
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = if (keystone.isIdentity) Color.White else Color.Black,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspect)
-            ) {
-                if (currentBmp != null && !currentBmp.isRecycled) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val cw = size.width
-                        val ch = size.height
-                        val warp = KeystoneProjectionEngine.buildWarpMatrix(cw, ch, keystone)
-                        drawIntoCanvas { c ->
-                            val native = c.nativeCanvas
-                            native.save()
-                            native.concat(warp)
-                            val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-                            colorMatrixVals?.let { vals ->
-                                paint.colorFilter = android.graphics.ColorMatrixColorFilter(vals)
-                            }
-                            native.drawBitmap(currentBmp, null, RectF(0f, 0f, cw, ch), paint)
-                            native.restore()
-                        }
-                    }
-                } else {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = BrandBlue)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PageThumbnailTile(
-    pageIndex: Int,
-    isBlankExtra: Boolean,
-    selected: Boolean,
-    pdfEngine: LowRamPdfEngine,
-    onClick: () -> Unit
-) {
-    var thumb by remember(pageIndex) { mutableStateOf<Bitmap?>(null) }
-    LaunchedEffect(pageIndex, isBlankExtra) {
-        if (!isBlankExtra) {
-            thumb = pdfEngine.renderPage(pageIndex, targetWidthPx = 180, isThumbnail = true)
-        }
-    }
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (isBlankExtra) NavySurfaceElevated else Color.White,
-        border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) TvFocusCyan else NavyBorder),
-        modifier = Modifier.size(width = 86.dp, height = 66.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (thumb != null && !thumb!!.isRecycled) {
-                Image(
-                    bitmap = thumb!!.asImageBitmap(),
-                    contentDescription = "مصغرة صفحة ${pageIndex + 1}",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Text(
-                    text = if (isBlankExtra) "بيانية" else "${pageIndex + 1}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (isBlankExtra) TvFocusCyan else Color.DarkGray
-                )
-            }
-            Surface(
-                color = Color.Black.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(topStart = 6.dp),
-                modifier = Modifier.align(Alignment.BottomEnd)
-            ) {
-                Text(
-                    text = "${pageIndex + 1}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                )
-            }
-        }
+    if (showSearchAndOutline && viewer.document?.type == DocumentType.PDF) {
+        PdfSearchAndOutlineDialog(
+            initialTab = searchInitialTab,
+            totalPages = viewer.totalPages,
+            currentPage = viewer.currentPage,
+            bookmarks = viewer.bookmarks,
+            outlineNodes = viewer.outlineNodes,
+            pdfEngine = pdfEngine,
+            onRunTextSearch = onRunTextSearch,
+            onJumpToPage = onJumpToPage,
+            onDismiss = { showSearchAndOutline = false }
+        )
     }
 }
 

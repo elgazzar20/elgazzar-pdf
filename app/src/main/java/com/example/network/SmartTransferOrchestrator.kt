@@ -62,7 +62,7 @@ class SmartTransferOrchestrator(
                         val msg = String(packet.data, 0, packet.length, Charsets.UTF_8)
                         val obj = JSONObject(msg)
                         val appId = obj.optString("app")
-                        if (appId != "elgazzar_pdf" && appId != "pdf_pro_cast") continue
+                        if (appId != "elgazzar_pdf") continue
 
                         val peer = DiscoveredPeer(
                             deviceName = obj.optString("name", senderIp),

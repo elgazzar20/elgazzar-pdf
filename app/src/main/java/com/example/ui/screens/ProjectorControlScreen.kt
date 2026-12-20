@@ -9,6 +9,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -20,10 +22,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.core.CrashLogger
 import com.example.data.*
 import com.example.ui.AppUiState
 import com.example.ui.components.AppNavigationShell
 import com.example.ui.components.formatFileSize
+import com.example.ui.projector.ProjectorHardwareAndWallFitCards
 import com.example.ui.theme.*
 import kotlin.math.roundToInt
 
@@ -57,6 +61,12 @@ fun ProjectorControlScreen(
     onUpdatePrefs: (AppPreferences) -> Unit,
     onClearCache: () -> Unit,
     onClearUsbTempCache: () -> Unit = {},
+    onPairAdb: (String, Int, String) -> Unit = { _, _, _ -> },
+    onConnectAdb: (String, Int) -> Unit = { _, _ -> },
+    onRunHardwareProbe: () -> Unit = {},
+    onOpenVendorKeystone: () -> Unit = {},
+    onStepFocus: (Boolean) -> Unit = {},
+    onSetHardwareBrightness: (Int) -> Unit = {},
     onToast: (String) -> Unit
 ) {
     BackHandler { onBack() }
@@ -89,6 +99,27 @@ fun ProjectorControlScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // =========================================================================
+                // 0. PHASE 2 & 3.6: ADB SHELL HARDWARE BRIDGE + WHITEBOARD SIZE FITTER
+                // =========================================================================
+                item(key = "hardware_bridge_and_wallfit") {
+                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        ProjectorHardwareAndWallFitCards(
+                            bridgeState = state.adbBridgeState,
+                            capabilities = state.projectorCapabilities,
+                            currentKeystone = ks,
+                            onPairAdb = onPairAdb,
+                            onConnectAdb = onConnectAdb,
+                            onRunHardwareProbe = onRunHardwareProbe,
+                            onOpenVendorKeystone = onOpenVendorKeystone,
+                            onStepFocus = onStepFocus,
+                            onSetHardwareBrightness = onSetHardwareBrightness,
+                            onUpdateKeystone = onUpdateKeystone,
+                            onToast = onToast
+                        )
+                    }
+                }
+
                 // =========================================================================
                 // 1. REAL 4-CORNER KEYSTONE PERSPECTIVE CORRECTION (MANUAL + AUTO!)
                 // =========================================================================
@@ -255,7 +286,7 @@ fun ProjectorControlScreen(
 
                             HorizontalDivider(color = NavyBorder)
 
-                            // 3 Saved Room Presets ("الفصل ١", "السبورة", "البيت")
+                            // 5 Saved Room Presets ("الفصل ١", "الفصل ٢", "السبورة", "المعمل", "البيت")
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -266,17 +297,17 @@ fun ProjectorControlScreen(
                                     Text("حفظ الضبط في (${ks.roomPresets.getOrNull(ks.activePresetIndex)?.name ?: "الفصل ١"})", color = TvFocusCyan)
                                 }
                             }
-                            Row(
+                            LazyRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                ks.roomPresets.forEach { preset ->
+                                items(ks.roomPresets, key = { it.index }) { preset ->
                                     val selected = ks.activePresetIndex == preset.index
                                     FilterChip(
                                         selected = selected,
                                         onClick = { onLoadRoomPreset(preset.index) },
                                         label = { Text(preset.name, maxLines = 1) },
-                                        modifier = Modifier.weight(1f).testTag("room_preset_${preset.index}")
+                                        modifier = Modifier.testTag("room_preset_${preset.index}")
                                     )
                                 }
                             }
@@ -480,9 +511,66 @@ fun ProjectorControlScreen(
                                 )
                             }
 
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("وضع الأداء الخفيف (Lite Mode)", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                    Text("إيقاف الحركات والتأثيرات لتسريع HY300A (1 GB RAM)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                }
+                                Switch(
+                                    checked = state.preferences.liteMode,
+                                    onCheckedChange = { onUpdatePrefs(state.preferences.copy(liteMode = it)) },
+                                    modifier = Modifier.testTag("lite_mode_switch")
+                                )
+                            }
+
+                            // Optional Phase 3.5 Gemini API Key for Low-Light AI Camera Keystone
+                            var geminiKeyDraft by remember(state.preferences.geminiApiKey) { mutableStateOf(state.preferences.geminiApiKey) }
+                            OutlinedTextField(
+                                value = geminiKeyDraft,
+                                onValueChange = { geminiKeyDraft = it },
+                                label = { Text("مفتاح Gemini API (اختياري للزوايا في الإضاءة الضعيفة)") },
+                                singleLine = true,
+                                trailingIcon = {
+                                    if (geminiKeyDraft != state.preferences.geminiApiKey) {
+                                        TextButton(onClick = {
+                                            onUpdatePrefs(state.preferences.copy(geminiApiKey = geminiKeyDraft.trim()))
+                                            onToast("تم حفظ مفتاح Gemini API")
+                                        }) { Text("حفظ") }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            // Phase 10 Local Crash Logger 1-tap Share
+                            var hasCrash by remember { mutableStateOf(CrashLogger.hasCrashLog(ctx)) }
+                            if (hasCrash) {
+                                HorizontalDivider(color = NavyBorder)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("تم حفظ سجل عطل سابق", style = MaterialTheme.typography.bodySmall, color = StatusAmber, modifier = Modifier.weight(1f))
+                                    OutlinedButton(onClick = {
+                                        CrashLogger.buildShareIntent(ctx)?.let {
+                                            runCatching { ctx.startActivity(Intent.createChooser(it, "إرسال سجل الأعطال")) }
+                                        }
+                                    }) { Text("إرسال") }
+                                    TextButton(onClick = {
+                                        CrashLogger.clear(ctx)
+                                        hasCrash = false
+                                        onToast("تم مسح سجل الأعطال")
+                                    }) { Text("مسح", color = TextSecondary) }
+                                }
+                            }
+
                             HorizontalDivider(color = NavyBorder)
                             Text(
-                                text = "Elgazzar PDF v4.0 • ${state.deviceProfile.modelLabel} • RAM ${state.deviceProfile.availableRamMb}/${state.deviceProfile.totalRamMb} MB",
+                                text = "Elgazzar PDF v5.0 • ${state.deviceProfile.modelLabel} • RAM ${state.deviceProfile.availableRamMb}/${state.deviceProfile.totalRamMb} MB",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                 color = TextSecondary
                             )
@@ -497,134 +585,6 @@ fun ProjectorControlScreen(
 
                 item { Spacer(Modifier.height(12.dp)) }
             }
-        }
-    }
-}
-
-@Composable
-private fun HealthMetricPill(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = NavyBackground,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = TextSecondary, maxLines = 1)
-            Text(value, style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily), color = accent, maxLines = 1)
-        }
-    }
-}
-
-@Composable
-private fun KeystoneSlider(
-    label: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onChange: (Float) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                color = TvFocusCyan
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = BrandBlue,
-                activeTrackColor = BrandBlue,
-                inactiveTrackColor = NavyBorder
-            )
-        )
-    }
-}
-
-@Composable
-private fun PermissionStatusRow(
-    title: String,
-    granted: Boolean,
-    tag: String,
-    grantedLabel: String = "ممنوح",
-    actionLabel: String = "منح",
-    onGrant: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                contentDescription = null,
-                tint = if (granted) StatusGreen else TextMuted,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-        }
-        if (granted) {
-            Text(grantedLabel, style = MaterialTheme.typography.labelMedium, color = StatusGreen)
-        } else {
-            FilledTonalButton(
-                onClick = onGrant,
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag(tag)
-            ) {
-                Text(actionLabel)
-            }
-        }
-    }
-}
-
-private fun launchAndroidTvMainSettings(context: Context, onToast: (String) -> Unit) {
-    try {
-        val intent = Intent().apply {
-            component = ComponentName("com.android.tv.settings", "com.android.tv.settings.MainSettings")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        launchSystemAction(context, Settings.ACTION_SETTINGS, onToast)
-    }
-}
-
-private fun launchSystemAction(context: Context, action: String, onToast: (String) -> Unit) {
-    try {
-        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: Exception) {
-        try {
-            context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {
-            onToast("تعذر فتح إعدادات النظام على هذا الجهاز")
         }
     }
 }

@@ -38,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.CrashLogger
 import com.example.core.DeviceProfileDetector
 import com.example.data.AppScreen
 import com.example.network.ScreenCastService
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLogger.install(this)
 
         // Automatic Phone vs Projector/TV orientation lock — ZERO manual mode picker!
         val profile = DeviceProfileDetector.detect(this)
@@ -344,7 +346,7 @@ class MainActivity : ComponentActivity() {
                                     if (ip.isBlank()) {
                                         viewModel.showToast("اضغط اتصال وبث تلقائي للعثور على البروجكتور أولاً")
                                     } else {
-                                        pendingCastParams = CastStartParams(ip, pin, heightPx = 720, fps = 12)
+                                        pendingCastParams = CastStartParams(ip, pin, heightPx = 720, fps = 24)
                                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                                             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
                                         ) {
@@ -358,9 +360,7 @@ class MainActivity : ComponentActivity() {
                                 onStopScreenCast = { ScreenCastService.stop(ctx) },
                                 onSendFileToProjector = { ip, pin ->
                                     pendingSendTarget = ip to pin
-                                    sendFilePickerLauncher.launch(
-                                        arrayOf("application/pdf", "image/*", "text/plain")
-                                    )
+                                    sendFilePickerLauncher.launch(arrayOf("*/*"))
                                 },
                                 onSendRemoteAction = { ip, pin, action, x, y ->
                                     viewModel.sendRemoteAction(ip, pin, action, x, y)
@@ -376,6 +376,11 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 },
+                                onStartWifiDirectP2p = {
+                                    viewModel.transportManager.wirelessDirect.startWifiDirectGroupOrDiscover()
+                                    viewModel.showToast("بدأ تشغيل Wi-Fi Direct المباشر")
+                                },
+                                onInstallReceivedApk = { viewModel.installPendingReceivedApk() },
                                 onOpenCastReceiverFullscreen = { viewModel.navigateTo(AppScreen.CAST_RECEIVER_FULLSCREEN) }
                             )
                         }
@@ -429,6 +434,12 @@ class MainActivity : ComponentActivity() {
                                 onUpdatePrefs = { newPrefs -> viewModel.updatePreferences { newPrefs } },
                                 onClearCache = { viewModel.clearCache() },
                                 onClearUsbTempCache = { viewModel.clearUsbTempCache() },
+                                onPairAdb = { h, p, code -> viewModel.pairAdbWireless(h, p, code) },
+                                onConnectAdb = { h, p -> viewModel.connectAdbBridge(h, p) },
+                                onRunHardwareProbe = { viewModel.runProjectorHardwareProbe() },
+                                onOpenVendorKeystone = { viewModel.openVendorKeystoneViaBridge() },
+                                onStepFocus = { nearer -> viewModel.stepMotorizedFocusViaBridge(nearer) },
+                                onSetHardwareBrightness = { pct -> viewModel.setProjectorHardwareBrightnessViaBridge(pct) },
                                 onToast = { viewModel.showToast(it) }
                             )
                         }
@@ -487,7 +498,8 @@ class MainActivity : ComponentActivity() {
                                 onExportPng = { viewModel.exportCurrentPagePng() },
                                 onExportPdf = { viewModel.exportFlattenedPdf() },
                                 onExportToUsb = { viewModel.exportAnnotatedPdfToUsb() },
-                                onShareDoc = { state.viewer.document?.let(viewModel::shareDocumentExternally) }
+                                onShareDoc = { state.viewer.document?.let(viewModel::shareDocumentExternally) },
+                                onRunTextSearch = { q -> viewModel.searchInCurrentPdf(q) }
                             )
                         }
 
@@ -505,13 +517,15 @@ class MainActivity : ComponentActivity() {
                                 onBrowseVolume = { viewModel.browseDirectVolume(it) },
                                 onOpenEntry = { viewModel.openUsbEntry(it) },
                                 onCopyEntryToInternal = { viewModel.copyUsbEntryToInternal(it) },
-                                onNavigateUp = { viewModel.navigateUsbUp() }
+                                onNavigateUp = { viewModel.navigateUsbUp() },
+                                onSafeEject = { viewModel.safeEjectUsbDrives() }
                             )
                         }
 
                         AppScreen.CAST_RECEIVER_FULLSCREEN -> {
                             CastReceiverFullscreenScreen(
                                 state = state,
+                                h264Receiver = viewModel.h264Receiver,
                                 onExit = { viewModel.navigateBack() }
                             )
                         }

@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,23 +18,38 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.cast.H264ReceiverServer
+import com.example.cast.H264ReceiverStatus
 import com.example.core.AppSettingsStore
+import com.example.core.CrashLogger
 import com.example.core.DevicePdfScanner
 import com.example.core.DeviceProfileDetector
 import com.example.core.DocumentAnnotationsStore
 import com.example.core.PersistedDocumentData
 import com.example.core.SamplePdfGenerator
 import com.example.data.*
+import com.example.math.ShapeAutoRecognizer
 import com.example.network.*
 import com.example.pdf.LowRamPdfEngine
 import com.example.pdf.PdfExportEngine
+import com.example.pdf.PdfOutlineNode
+import com.example.pdf.PdfSearchHit
 import com.example.pdf.PdfUtilitiesEngine
 import com.example.pdf.ThumbnailCache
+import com.example.pdf.UnifiedPdfEngine
 import com.example.projector.CameraKeystoneAnalyzer
 import com.example.projector.DetectedWallQuad
+import com.example.projector.GeminiKeystoneFallback
 import com.example.projector.GravityKeystoneMonitor
 import com.example.projector.KeystoneProjectionEngine
+import com.example.projector.bridge.AdbBridge
+import com.example.projector.bridge.AdbBridgeState
+import com.example.projector.bridge.ProjectorCommands
+import com.example.projector.bridge.ProjectorHardwareCapabilities
+import com.example.transport.TransportChannelKind
+import com.example.transport.TransportManager
 import com.example.usb.UsbMonitorAndExplorer
+import com.example.usb.UsbStorageEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,6 +83,8 @@ data class ViewerUiState(
     val slideshowPlaying: Boolean = false,
     val slideshowIntervalSec: Int = 5,
     val bookmarks: List<PageBookmark> = emptyList(),
+    val outlineNodes: List<PdfOutlineNode> = emptyList(),
+    val autoShapeEnabled: Boolean = true,
     val scratchpadVisible: Boolean = false,
     val scratchpadStyle: ScratchpadStyle = ScratchpadStyle.GRAPH,
     val showMiniCalculator: Boolean = false,
@@ -141,7 +159,12 @@ data class AppUiState(
     val detectedWallQuad: DetectedWallQuad? = null,
     val isPdfUtilityBusy: Boolean = false,
     val pdfUtilityProgress: Float? = null,
-    val pdfUtilityOutcome: PdfUtilityOutcome? = null
+    val pdfUtilityOutcome: PdfUtilityOutcome? = null,
+    val adbBridgeState: AdbBridgeState = AdbBridgeState(),
+    val projectorCapabilities: ProjectorHardwareCapabilities = ProjectorHardwareCapabilities(),
+    val activeTransportChannel: TransportChannelKind = TransportChannelKind.SAME_WIFI_LAN,
+    val h264ReceiverStatus: H264ReceiverStatus = H264ReceiverStatus(),
+    val pendingReceivedApkPath: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -156,8 +179,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val gravityMonitor = GravityKeystoneMonitor(ctx)
 
     val pdfEngine = LowRamPdfEngine(ctx, initialProfile)
+    val unifiedPdfEngine = UnifiedPdfEngine(ctx, initialProfile, pdfEngine)
     val thumbnailCache = ThumbnailCache(ctx, initialProfile.isLowRam)
     val usbExplorer = UsbMonitorAndExplorer(ctx)
+    val usbStorageEngine = UsbStorageEngine(ctx, usbExplorer)
+    val adbBridge = AdbBridge(ctx)
+    val projectorCommands = ProjectorCommands(adbBridge)
+    val transportManager = TransportManager(ctx)
+    val h264Receiver = H264ReceiverServer()
 
     private val _uiState = MutableStateFlow(
         AppUiState(
@@ -189,6 +218,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         bootstrap()
+        observeV5Subsystems()
+    }
+
+    private fun observeV5Subsystems() {
+        viewModelScope.launch {
+            adbBridge.state.collect { st ->
+                _uiState.update { it.copy(adbBridgeState = st, projectorCapabilities = adbBridge.capabilityRegistry.load()) }
+            }
+        }
+        viewModelScope.launch {
+            h264Receiver.status.collect { hst ->
+                _uiState.update {
+                    it.copy(
+                        h264ReceiverStatus = hst,
+                        castReceiver = if (hst.isStreaming) {
+                            it.castReceiver.copy(isReceiving = true, fps = hst.fps, frameWidth = hst.width, frameHeight = hst.height)
+                        } else it.castReceiver
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            transportManager.lastReceivedApk.collect { apk ->
+                _uiState.update { it.copy(pendingReceivedApkPath = apk?.absolutePath) }
+            }
+        }
     }
 
     private fun bootstrap() {
@@ -695,8 +750,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun analyzeWallPhotoForKeystone(uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(cameraKeystoneAnalyzing = true, showCameraKeystoneDialog = true) }
-            val res = CameraKeystoneAnalyzer.analyzeWallPhoto(ctx, uri)
-            res.onSuccess { quad ->
+            val localRes = CameraKeystoneAnalyzer.analyzeWallPhoto(ctx, uri)
+            val apiKey = _uiState.value.preferences.geminiApiKey.trim()
+            val finalRes = if (localRes.isSuccess || apiKey.isEmpty()) {
+                localRes
+            } else {
+                val preview = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                        ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                    }.getOrNull()
+                }
+                if (preview != null) GeminiKeystoneFallback.detectCornersWithGemini(preview, apiKey) else localRes
+            }
+            finalRes.onSuccess { quad ->
                 _uiState.update { it.copy(cameraKeystoneAnalyzing = false, detectedWallQuad = quad) }
             }.onFailure { err ->
                 _uiState.update {
@@ -821,12 +888,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val safeLocalPath = withContext(Dispatchers.IO) {
                         ensureUsbUnplugSafePath(enrichedDoc)
                     }
-                    val result = pdfEngine.openPdf(
+                    val result = unifiedPdfEngine.openPdf(
                         enrichedDoc.id,
                         enrichedDoc.uriString,
                         safeLocalPath ?: enrichedDoc.localPath
                     )
                     result.onSuccess { count ->
+                        val outline = unifiedPdfEngine.extractOutline()
                         val startPage = enrichedDoc.lastPage.coerceIn(0, (count - 1).coerceAtLeast(0))
                         val updatedDoc = enrichedDoc.copy(pageCount = count, lastPage = startPage, lastOpenedMillis = System.currentTimeMillis())
                         upsertRecent(updatedDoc)
@@ -836,6 +904,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     document = updatedDoc,
                                     totalPages = count,
                                     currentPage = startPage,
+                                    outlineNodes = outline,
                                     errorMessage = null
                                 )
                             )
@@ -965,11 +1034,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun renderCurrentPdfPage(pageIndex: Int) {
         renderJob?.cancel()
         val zoom = _uiState.value.viewer.zoomScale
+        val fitMode = _uiState.value.viewer.fitMode
+        val isRtl = _uiState.value.viewer.isRtlReading
         val baseW = _uiState.value.deviceProfile.maxRenderWidthPx
         val desiredW = (baseW * zoom.coerceIn(1f, 2f)).toInt()
         renderJob = viewModelScope.launch {
             _uiState.update { it.copy(viewer = it.viewer.copy(isLoadingPage = true)) }
-            val bmp = pdfEngine.renderPage(pageIndex, targetWidthPx = desiredW, isThumbnail = false)
+            val bmp = unifiedPdfEngine.renderForMode(
+                pageIndex = pageIndex,
+                fitMode = fitMode,
+                isRtlReading = isRtl,
+                targetWidthPx = desiredW
+            )
             _uiState.update {
                 if (it.viewer.currentPage == pageIndex) {
                     it.copy(viewer = it.viewer.copy(currentPageBitmap = bmp, isLoadingPage = false))
@@ -1041,7 +1117,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun setDisplayFilter(f: DisplayFilter) = _uiState.update { it.copy(viewer = it.viewer.copy(displayFilter = f)) }
     fun setViewerMode(m: ViewerMode) = _uiState.update { it.copy(viewer = it.viewer.copy(viewerMode = m)) }
-    fun setFitMode(f: FitMode) = _uiState.update { it.copy(viewer = it.viewer.copy(fitMode = f)) }
+    fun setFitMode(f: FitMode) {
+        _uiState.update { it.copy(viewer = it.viewer.copy(fitMode = f)) }
+        if (_uiState.value.viewer.document?.type == DocumentType.PDF) {
+            renderCurrentPdfPage(_uiState.value.viewer.currentPage)
+        }
+    }
+
+    suspend fun searchInCurrentPdf(query: String): List<PdfSearchHit> =
+        unifiedPdfEngine.searchText(query)
     fun toggleControlsVisible() = _uiState.update { it.copy(viewer = it.viewer.copy(controlsVisible = !it.viewer.controlsVisible)) }
     fun setControlsVisible(v: Boolean) = _uiState.update { it.copy(viewer = it.viewer.copy(controlsVisible = v)) }
 
@@ -1202,16 +1286,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun addAnnotationItem(item: PageAnnotationItem, fromRemoteSync: Boolean = false) {
+        val resolvedItem = if (!fromRemoteSync && item is StrokeAnnotation && !item.isHighlighter && _uiState.value.viewer.autoShapeEnabled) {
+            ShapeAutoRecognizer.tryRecognizeShape(item.points, item.colorArgb, item.widthNorm) ?: item
+        } else {
+            item
+        }
         val page = _uiState.value.viewer.currentPage
         _uiState.update { state ->
             val map = state.viewer.annotationsByPage.toMutableMap()
             val cur = map[page] ?: PageAnnotationState()
-            map[page] = cur.copy(items = cur.items + item, redoStack = emptyList())
+            map[page] = cur.copy(items = cur.items + resolvedItem, redoStack = emptyList())
             state.copy(viewer = state.viewer.copy(annotationsByPage = map))
         }
         schedulePersistActiveDocumentData()
         if (!fromRemoteSync && _uiState.value.liveSync.isTeacherBroadcasting) {
-            val action = when (item) {
+            val action = when (resolvedItem) {
                 is StrokeAnnotation -> "stroke"
                 is ShapeAnnotation -> "shape"
                 is TextStampAnnotation -> "text"
@@ -1221,7 +1310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 LiveSyncEvent(
                     action = action,
                     pageIndex = page,
-                    annotationJson = LiveSyncCodec.encodeAnnotation(item)
+                    annotationJson = LiveSyncCodec.encodeAnnotation(resolvedItem)
                 )
             )
         }
@@ -1789,6 +1878,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         )
         portalServer = server
+        transportManager.startResumableReceiver(
+            pinProvider = { _uiState.value.preferences.pairingPin },
+            onFileReceived = { savedFile ->
+                viewModelScope.launch {
+                    if (!savedFile.name.endsWith(".apk", ignoreCase = true)) {
+                        val docType = UsbMonitorAndExplorer.inferDocType(savedFile.name, null) ?: DocumentType.PDF
+                        registerExportedFile(savedFile, docType, source = "مستلم بسرعة عالية")
+                        openLocalFile(savedFile, sourceLabel = "مستلم بسرعة عالية")
+                    }
+                    showToast("تم استلام: ${savedFile.name}")
+                }
+            }
+        )
+        h264Receiver.start {
+            viewModelScope.launch(Dispatchers.Main) {
+                if (_uiState.value.currentScreen != AppScreen.CAST_RECEIVER_FULLSCREEN) {
+                    navigateTo(AppScreen.CAST_RECEIVER_FULLSCREEN)
+                }
+            }
+        }
         viewModelScope.launch(Dispatchers.IO) {
             server.start()
             refreshNetworkInfo()
@@ -1808,8 +1917,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pairingPin = _uiState.value.preferences.pairingPin
         )
         val rec = SmartTransferOrchestrator.recommendBestMode(prevPeers, rawSnap.isHotspotLikely, rawSnap.localIp)
+        val bestCh = transportManager.selectBestChannel(rawSnap.isHotspotLikely, prevPeers, rawSnap.localIp)
         _uiState.update {
-            it.copy(network = rawSnap.copy(discoveredPeers = prevPeers, recommendedMode = rec))
+            it.copy(
+                network = rawSnap.copy(discoveredPeers = prevPeers, recommendedMode = rec),
+                activeTransportChannel = bestCh
+            )
         }
     }
 
@@ -1955,7 +2068,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshUsbDevices() {
         viewModelScope.launch {
             val trees = settingsStore.loadPersistedUsbTreeUris()
-            val (volumes, hw) = usbExplorer.discoverAllVolumesAndHardware(trees)
+            val (volumes, hw) = usbStorageEngine.discoverAllVolumes(trees)
             _uiState.update {
                 it.copy(usb = it.usb.copy(volumes = volumes, hardwareDevices = hw))
             }
@@ -1987,21 +2100,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun browseDirectVolume(volume: UsbVolumeInfo) {
-        // Layer 1 & 3: Direct Raw FAT32 / exFAT browsing
-        if (volume.rawDeviceName != null && (volume.engineType == UsbEngineType.RAW_FAT32 || volume.engineType == UsbEngineType.RAW_EXFAT)) {
+        // Unified Phase 4 USB Browsing: libaums (FAT32 / exFAT / NTFS Read-Only) + Raw SCSI fallback + OS/SAF!
+        if (volume.id.startsWith("libaums_") ||
+            (volume.rawDeviceName != null && volume.engineType in setOf(UsbEngineType.RAW_FAT32, UsbEngineType.RAW_EXFAT, UsbEngineType.LIBAUMS_NTFS_RO))
+        ) {
             viewModelScope.launch {
                 _uiState.update { it.copy(usb = it.usb.copy(isLoading = true)) }
-                val items = usbExplorer.rawBridge.listDirectory(volume.rawDeviceName, dirCluster = null)
+                val items = usbStorageEngine.browseVolumeRoot(volume)
                 _uiState.update {
                     it.copy(
                         usb = it.usb.copy(
                             activeBrowseLabel = volume.label,
                             activeEngineBadge = volume.engineType.arabicBadge,
                             activeRawDeviceName = volume.rawDeviceName,
-                            activeDirectPath = null,
+                            activeDirectPath = if (volume.id.startsWith("libaums_")) "/" else null,
                             activeTreeUri = null,
                             rawClusterStack = listOf(0L),
-                            folderStack = emptyList(),
+                            folderStack = if (volume.id.startsWith("libaums_")) listOf("/") else emptyList(),
                             entries = items,
                             isLoading = false
                         )
@@ -2062,6 +2177,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openUsbEntry(entry: UsbFileEntry) {
         val usb = _uiState.value.usb
         if (entry.isDirectory) {
+            if (entry.uriString.startsWith("libaums://") && entry.rawDeviceName != null) {
+                viewModelScope.launch {
+                    _uiState.update { it.copy(usb = it.usb.copy(isLoading = true)) }
+                    val items = usbStorageEngine.browseChildFolder(entry)
+                    val nextPath = entry.localPath ?: "/"
+                    _uiState.update {
+                        it.copy(
+                            usb = it.usb.copy(
+                                activeDirectPath = nextPath,
+                                folderStack = it.usb.folderStack + nextPath,
+                                entries = items,
+                                isLoading = false
+                            )
+                        )
+                    }
+                }
+                return
+            }
             if (usb.activeRawDeviceName != null) {
                 viewModelScope.launch {
                     _uiState.update { it.copy(usb = it.usb.copy(isLoading = true)) }
@@ -2104,8 +2237,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (entry.rawDeviceName != null) {
             viewModelScope.launch {
-                showToast("جارٍ بث الملف من الفلاشة (64KB/chunk): ${entry.name}")
-                val res = usbExplorer.streamRawEntryToCache(entry)
+                showToast("جارٍ فتح الملف مباشرة من الفلاشة (${entry.engineType.arabicBadge}): ${entry.name}")
+                val res = usbStorageEngine.streamEntryToCache(entry)
                 res.onSuccess { cachedFile ->
                     openLocalFile(cachedFile, sourceLabel = "فلاشة USB (${entry.engineType.arabicBadge})")
                 }.onFailure { err ->
@@ -2177,6 +2310,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     entries = emptyList()
                 )
             )
+        }
+    }
+
+    fun safeEjectUsbDrives() {
+        viewModelScope.launch {
+            usbStorageEngine.safeEjectAll()
+            clearActiveUsbBrowse()
+            _uiState.update {
+                it.copy(
+                    usb = it.usb.copy(volumes = emptyList(), showAutoAttachBanner = false),
+                    toastMessage = "تم فصل الفلاشة بأمان — يمكنك نزعها الآن"
+                )
+            }
         }
     }
 
@@ -2333,6 +2479,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun pairAdbWireless(host: String, pairPort: Int, code: String) {
+        viewModelScope.launch {
+            adbBridge.pairWirelessDebugging(host, pairPort, code)
+                .onSuccess { ok -> showToast(if (ok) "تم الاقتران بنجاح! اضغط اتصال الآن" else "فشل الاقتران — تحقق من الكود") }
+                .onFailure { e -> showToast("فشل الاقتران: ${e.message}") }
+        }
+    }
+
+    fun connectAdbBridge(host: String, port: Int) {
+        viewModelScope.launch {
+            adbBridge.connect(host, port)
+                .onSuccess { ok ->
+                    if (ok) {
+                        refreshPermissions()
+                        adbBridge.runHardwareProbe()
+                        showToast("تم الاتصال بالبروجكتور ومنح الصلاحيات تلقائياً!")
+                    } else {
+                        showToast("تعذر الاتصال بـ ADB — تأكد من تفعيل Wireless Debugging")
+                    }
+                }
+                .onFailure { e -> showToast("خطأ ADB: ${e.message}") }
+        }
+    }
+
+    fun runProjectorHardwareProbe() {
+        viewModelScope.launch {
+            adbBridge.runHardwareProbe()
+                .onSuccess { caps ->
+                    _uiState.update { it.copy(projectorCapabilities = caps) }
+                    showToast("تم فحص عتاد البروجكتور (${caps.boardModel.ifBlank { caps.socPlatform }}) وحفظ الأوامر!")
+                }
+                .onFailure { e -> showToast("فشل الفحص: ${e.message}") }
+        }
+    }
+
+    fun openVendorKeystoneViaBridge() {
+        viewModelScope.launch {
+            projectorCommands.openVendorKeystoneSettings()
+                .onSuccess { showToast(it) }
+                .onFailure { showToast(it.message ?: "تعذر فتح شاشة المصنع") }
+        }
+    }
+
+    fun stepMotorizedFocusViaBridge(nearer: Boolean) {
+        viewModelScope.launch {
+            projectorCommands.stepMotorizedFocus(nearer)
+                .onSuccess { showToast(it) }
+                .onFailure { showToast(it.message ?: "الفوكس يدوي في هذا الموديل") }
+        }
+    }
+
+    fun setProjectorHardwareBrightnessViaBridge(percent: Int) {
+        viewModelScope.launch {
+            projectorCommands.setSystemAndHardwareBrightness(percent)
+                .onSuccess { showToast(it) }
+                .onFailure { showToast(it.message ?: "تعذر تعديل إضاءة النظام") }
+        }
+    }
+
+    fun installPendingReceivedApk() {
+        val path = _uiState.value.pendingReceivedApkPath ?: return
+        val file = File(path)
+        if (!file.exists()) return
+        transportManager.dismissReceivedApkPrompt()
+        runCatching {
+            ctx.startActivity(transportManager.buildInstallApkIntent(file))
+        }.onFailure {
+            showToast("اسمح بتثبيت التطبيقات من هذا المصدر لإكمال التثبيت")
+        }
+    }
+
     fun sendUriFileToProjector(uri: Uri, targetIp: String, pin: String) {
         viewModelScope.launch {
             val meta = withContext(Dispatchers.IO) { resolveUriMetadata(uri) }
@@ -2343,20 +2560,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             saveLastRemoteIp(targetIp)
             _uiState.update { it.copy(uploadProgress = 0.04f) }
-            val cancel = AtomicBoolean(false)
-            uploadCancelFlag = cancel
-            val res = LanClient.uploadFile(targetIp, pin, localFile, meta.first, autoOpen = true, cancelFlag = cancel) { p ->
-                _uiState.update { it.copy(uploadProgress = p) }
+            // Try high-speed resumable 256KB TCP channel (Port 8081) first, fallback to HTTP Portal (Port 8080)
+            val fastRes = transportManager.sendFileResumable(localFile, meta.first, targetIp, pin)
+            val finalRes = if (fastRes.isSuccess) {
+                fastRes
+            } else {
+                val cancel = AtomicBoolean(false)
+                uploadCancelFlag = cancel
+                LanClient.uploadFile(targetIp, pin, localFile, meta.first, autoOpen = true, cancelFlag = cancel) { p ->
+                    _uiState.update { it.copy(uploadProgress = p) }
+                }
             }
             _uiState.update { it.copy(uploadProgress = null) }
-            res.onSuccess { showToast("تم إرسال ${meta.first} إلى البروجكتور بنجاح!") }
-                .onFailure { showToast("تعذر الإرسال إلى البروجكتور: ${it.message}") }
+            finalRes.onSuccess { showToast("تم إرسال ${meta.first} بنجاح!") }
+                .onFailure { showToast("تعذر الإرسال: ${it.message}") }
         }
     }
 
     override fun onCleared() {
         gravityMonitor.stop()
         usbExplorer.unregisterReceiver()
+        Thread {
+            runCatching {
+                kotlinx.coroutines.runBlocking {
+                    kotlinx.coroutines.withTimeoutOrNull(1500L) {
+                        usbStorageEngine.safeEjectAll()
+                        unifiedPdfEngine.close()
+                        adbBridge.disconnect()
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        transportManager.stop()
+        h264Receiver.stop()
         transferOrchestrator?.stop()
         portalServer?.stop()
         timerJob?.cancel()

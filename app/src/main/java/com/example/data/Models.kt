@@ -82,7 +82,9 @@ enum class ViewerMode(val arabicLabel: String) {
 
 enum class FitMode(val arabicLabel: String) {
     FIT_PAGE("ملاءمة الصفحة"),
-    FIT_WIDTH("ملاءمة العرض")
+    FIT_WIDTH("ملاءمة العرض"),
+    AUTO_CROP_MARGINS("قص الهوامش البيضاء"),
+    TWO_PAGE_SPREAD("صفحتان متقابلتان")
 }
 
 enum class AnnotationTool(val arabicLabel: String) {
@@ -233,6 +235,7 @@ data class AnnotationToolbarState(
 enum class UsbEngineType(val arabicBadge: String) {
     RAW_FAT32("USB مباشر FAT32"),
     RAW_EXFAT("USB مباشر exFAT"),
+    LIBAUMS_NTFS_RO("NTFS مباشر (قراءة فقط)"),
     ANDROID_SAF("نظام أندرويد / SAF"),
     RAW_NTFS_DIAG("NTFS — تشخيص")
 }
@@ -408,8 +411,10 @@ data class KeystoneState(
     companion object {
         fun defaultRoomPresets(): List<KeystoneRoomPreset> = listOf(
             KeystoneRoomPreset(index = 0, name = "الفصل ١"),
-            KeystoneRoomPreset(index = 1, name = "السبورة"),
-            KeystoneRoomPreset(index = 2, name = "البيت")
+            KeystoneRoomPreset(index = 1, name = "الفصل ٢"),
+            KeystoneRoomPreset(index = 2, name = "السبورة"),
+            KeystoneRoomPreset(index = 3, name = "المعمل"),
+            KeystoneRoomPreset(index = 4, name = "البيت")
         )
     }
 }
@@ -443,6 +448,8 @@ data class AppPreferences(
     val defaultFilter: DisplayFilter = DisplayFilter.NORMAL,
     val defaultViewerMode: ViewerMode = ViewerMode.SLIDE_HORIZONTAL,
     val forceLtr: Boolean = false,
+    val liteMode: Boolean = false,
+    val geminiApiKey: String = "",
     val pairingPin: String = "4829",
     val lastRemoteTargetIp: String = "192.168.43.1",
     val librarySortMode: LibrarySortMode = LibrarySortMode.RECENT

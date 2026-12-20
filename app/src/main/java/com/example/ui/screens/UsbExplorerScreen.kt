@@ -43,7 +43,8 @@ fun UsbExplorerScreen(
     onBrowseVolume: (UsbVolumeInfo) -> Unit,
     onOpenEntry: (UsbFileEntry) -> Unit,
     onCopyEntryToInternal: (UsbFileEntry) -> Unit,
-    onNavigateUp: () -> Unit
+    onNavigateUp: () -> Unit,
+    onSafeEject: () -> Unit = {}
 ) {
     val usb = state.usb
     BackHandler {
@@ -87,6 +88,11 @@ fun UsbExplorerScreen(
                         }
                     },
                     actions = {
+                        if (usb.volumes.isNotEmpty()) {
+                            IconButton(onClick = onSafeEject, modifier = Modifier.testTag("usb_safe_eject_btn")) {
+                                Icon(Icons.Default.Eject, contentDescription = "إخراج الفلاشة بأمان", tint = StatusAmber)
+                            }
+                        }
                         IconButton(onClick = onRefresh, modifier = Modifier.testTag("usb_refresh_btn")) {
                             Icon(Icons.Default.Refresh, contentDescription = "تحديث", tint = TextSecondary)
                         }
@@ -194,7 +200,7 @@ fun UsbExplorerScreen(
                                 }
                                 Text("أدخل فلاشة USB لتظهر ملفاتها تلقائيًا", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                 Text(
-                                    text = "يدعم FAT32 و exFAT تلقائيًا فور التوصيل",
+                                    text = "يدعم FAT32 و exFAT و NTFS (قراءة فقط) تلقائيًا فور التوصيل",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
