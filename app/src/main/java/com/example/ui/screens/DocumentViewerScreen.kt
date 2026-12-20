@@ -188,8 +188,10 @@ fun DocumentViewerScreen(
     }
 
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        try { focusRequester.requestFocus() } catch (_: Exception) {}
+    LaunchedEffect(viewer.controlsVisible, viewer.toolbar.isExpanded, showSearchAndOutline, showJumpDialog) {
+        if (!viewer.controlsVisible && !viewer.toolbar.isExpanded && !showSearchAndOutline && !showJumpDialog) {
+            try { focusRequester.requestFocus() } catch (_: Exception) {}
+        }
     }
 
     // Auto-hide toolbar after configured timeout when not annotating
@@ -224,6 +226,22 @@ fun DocumentViewerScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                // When toolbar, annotation dock, or any dialog is open, let D-pad arrows & OK
+                // navigate buttons normally instead of hijacking them for page flipping!
+                val uiInteractiveOpen = viewer.controlsVisible ||
+                    viewer.toolbar.isExpanded ||
+                    showSearchAndOutline ||
+                    showJumpDialog ||
+                    showBookmarksDialog ||
+                    showThumbsDrawer ||
+                    showGraphPlotter
+                if (uiInteractiveOpen) {
+                    val key = ev.key
+                    val isNavOrOk = key == Key.DirectionUp || key == Key.DirectionDown ||
+                        key == Key.DirectionLeft || key == Key.DirectionRight ||
+                        key == Key.DirectionCenter || key == Key.Enter || key == Key.NumPadEnter
+                    if (isNavOrOk) return@onPreviewKeyEvent false
+                }
                 ViewerKeyHandler.handleKeyEvent(
                     ev = ev,
                     cb = ViewerKeyHandler.Callbacks(

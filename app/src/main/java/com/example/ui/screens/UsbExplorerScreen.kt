@@ -23,6 +23,7 @@ import com.example.data.*
 import com.example.ui.AppUiState
 import com.example.ui.components.AppNavigationShell
 import com.example.ui.components.formatFileSize
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.*
 
 /**
@@ -315,7 +316,9 @@ private fun UsbEntryCard(
         shape = RoundedCornerShape(16.dp),
         color = NavySurface,
         border = BorderStroke(1.dp, NavyBorder),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .tvFocusHighlight(RoundedCornerShape(16.dp))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

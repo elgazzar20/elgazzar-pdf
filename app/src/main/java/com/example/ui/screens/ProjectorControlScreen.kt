@@ -27,6 +27,7 @@ import com.example.data.*
 import com.example.ui.AppUiState
 import com.example.ui.components.AppNavigationShell
 import com.example.ui.components.formatFileSize
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.projector.ProjectorHardwareAndWallFitCards
 import com.example.ui.theme.*
 import kotlin.math.roundToInt
@@ -527,23 +528,36 @@ fun ProjectorControlScreen(
                                 )
                             }
 
-                            // Optional Phase 3.5 Gemini API Key for Low-Light AI Camera Keystone
+                            // Optional Phase 3.5 Gemini API Key (collapsed by default so TV remote never hits keyboard!)
+                            var showGeminiKeyField by remember { mutableStateOf(false) }
                             var geminiKeyDraft by remember(state.preferences.geminiApiKey) { mutableStateOf(state.preferences.geminiApiKey) }
-                            OutlinedTextField(
-                                value = geminiKeyDraft,
-                                onValueChange = { geminiKeyDraft = it },
-                                label = { Text("مفتاح Gemini API (اختياري للزوايا في الإضاءة الضعيفة)") },
-                                singleLine = true,
-                                trailingIcon = {
-                                    if (geminiKeyDraft != state.preferences.geminiApiKey) {
-                                        TextButton(onClick = {
-                                            onUpdatePrefs(state.preferences.copy(geminiApiKey = geminiKeyDraft.trim()))
-                                            onToast("تم حفظ مفتاح Gemini API")
-                                        }) { Text("حفظ") }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            OutlinedButton(
+                                onClick = { showGeminiKeyField = !showGeminiKeyField },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).tvFocusHighlight(RoundedCornerShape(12.dp))
+                            ) {
+                                Text(
+                                    text = if (showGeminiKeyField) "إخفاء مفتاح Gemini API" else if (state.preferences.geminiApiKey.isNotBlank()) "تعديل مفتاح Gemini API (مفعّل)" else "إضافة مفتاح Gemini API (اختياري)"
+                                )
+                            }
+                            if (showGeminiKeyField) {
+                                OutlinedTextField(
+                                    value = geminiKeyDraft,
+                                    onValueChange = { geminiKeyDraft = it },
+                                    label = { Text("مفتاح Gemini API") },
+                                    singleLine = true,
+                                    trailingIcon = {
+                                        if (geminiKeyDraft != state.preferences.geminiApiKey) {
+                                            TextButton(onClick = {
+                                                onUpdatePrefs(state.preferences.copy(geminiApiKey = geminiKeyDraft.trim()))
+                                                showGeminiKeyField = false
+                                                onToast("تم حفظ مفتاح Gemini API")
+                                            }) { Text("حفظ") }
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
 
                             // Phase 10 Local Crash Logger 1-tap Share
                             var hasCrash by remember { mutableStateOf(CrashLogger.hasCrashLog(ctx)) }

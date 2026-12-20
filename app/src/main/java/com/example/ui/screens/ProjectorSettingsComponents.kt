@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.ui.components.tvFocusHighlight
 import com.example.ui.theme.*
 
 @Composable
@@ -51,18 +52,36 @@ internal fun KeystoneSlider(
     range: ClosedFloatingPointRange<Float>,
     onChange: (Float) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    val step = ((range.endInclusive - range.start) / 20f).coerceAtLeast(0.02f)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
-            Text(
-                text = valueText,
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                color = TvFocusCyan
-            )
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.weight(1f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { onChange((value - step).coerceIn(range.start, range.endInclusive)) },
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.heightIn(min = 38.dp).tvFocusHighlight(RoundedCornerShape(8.dp))
+                ) { Text("−") }
+                Text(
+                    text = valueText,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                    color = TvFocusCyan
+                )
+                FilledTonalButton(
+                    onClick = { onChange((value + step).coerceIn(range.start, range.endInclusive)) },
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                    modifier = Modifier.heightIn(min = 38.dp).tvFocusHighlight(RoundedCornerShape(8.dp))
+                ) { Text("+") }
+            }
         }
         Slider(
             value = value.coerceIn(range.start, range.endInclusive),

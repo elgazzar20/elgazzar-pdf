@@ -31,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -45,6 +46,24 @@ import com.example.data.DocumentType
 import com.example.data.RecentDocument
 import com.example.pdf.ThumbnailCache
 import com.example.ui.theme.*
+
+/**
+ * High-visibility Android TV / HY300A IR Remote Focus Highlight Modifier:
+ * Shows an unmistakable 3dp bright cyan focus ring + subtle scale whenever focused by D-pad.
+ */
+@Composable
+fun Modifier.tvFocusHighlight(
+    shape: Shape = RoundedCornerShape(14.dp),
+    focusedColor: Color = TvFocusCyan
+): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return this
+        .scale(if (focused) 1.03f else 1f)
+        .onFocusChanged { focused = it.isFocused }
+        .then(
+            if (focused) Modifier.border(3.dp, focusedColor, shape) else Modifier
+        )
+}
 
 /**
  * Geometric Brand Logo Mark for Elgazzar PDF.
@@ -314,12 +333,37 @@ fun AppNavigationShell(
                 navItems.forEach { item ->
                     val selected = currentScreen == item.screen ||
                         (item.screen == AppScreen.HOME && currentScreen == AppScreen.USB_EXPLORER)
-                    NavigationRailItem(
-                        selected = selected,
+                    var itemFocused by remember { mutableStateOf(false) }
+                    Surface(
                         onClick = { onSelectScreen(item.screen) },
-                        icon = {
+                        shape = RoundedCornerShape(14.dp),
+                        color = when {
+                            itemFocused -> TvFocusCyan.copy(alpha = 0.24f)
+                            selected -> BrandBlue.copy(alpha = 0.22f)
+                            else -> Color.Transparent
+                        },
+                        border = when {
+                            itemFocused -> BorderStroke(3.dp, TvFocusCyan)
+                            selected -> BorderStroke(1.dp, BrandBlue.copy(alpha = 0.7f))
+                            else -> null
+                        },
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .width(74.dp)
+                            .onFocusChanged { itemFocused = it.isFocused }
+                            .testTag(item.tag)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(item.icon, contentDescription = item.label)
+                                Icon(
+                                    imageVector = item.icon,
+                                    contentDescription = item.label,
+                                    tint = if (itemFocused) TvFocusCyan else if (selected) BrandBlue else TextSecondary
+                                )
                                 if (item.badgeCount > 0) {
                                     Box(
                                         modifier = Modifier
@@ -339,17 +383,15 @@ fun AppNavigationShell(
                                     }
                                 }
                             }
-                        },
-                        label = { Text(item.label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                        colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = BrandBlue,
-                            selectedTextColor = TextPrimary,
-                            indicatorColor = BrandBlue.copy(alpha = 0.20f),
-                            unselectedIconColor = TextSecondary,
-                            unselectedTextColor = TextSecondary
-                        ),
-                        modifier = Modifier.testTag(item.tag)
-                    )
+                            Text(
+                                text = item.label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (itemFocused || selected) TextPrimary else TextSecondary
+                            )
+                        }
+                    }
                 }
             }
             Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
